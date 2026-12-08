@@ -113,6 +113,7 @@
         },
         "mood": { "type": "string", "maxLength": 40 },
         "imageUrl": { "type": "string", "maxLength": 500 },
+        "videoUrl": { "type": "string", "maxLength": 500 },
         "visibility": { "type": "string", "enum": ["public", "followers"] },
         "likesCount": { "type": "integer" },
         "commentsCount": { "type": "integer" },

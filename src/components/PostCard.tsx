@@ -44,6 +44,7 @@ import {
   MentionText,
 } from './MentionText';
 import { ResolvedImage } from './ResolvedImage';
+import { VideoPlayer } from './VideoPlayer';
 
 interface PostCardProps {
   post: Post;
@@ -679,13 +680,15 @@ export function PostCard({
           </div>
         </form>
       ) : (
-        <p className="text-[15px] leading-relaxed text-slate-900 whitespace-pre-wrap break-words">
-          <MentionText
-            text={post.text}
-            profiles={profiles}
-            onSelectProfile={onSelectAuthor}
-          />
-        </p>
+        post.text && (
+          <p className="text-[15px] leading-relaxed text-slate-900 whitespace-pre-wrap break-words">
+            <MentionText
+              text={post.text}
+              profiles={profiles}
+              onSelectProfile={onSelectAuthor}
+            />
+          </p>
+        )
       )}
 
       {/* Optional Post Image with Media Resolver + Fallback */}
@@ -704,6 +707,9 @@ export function PostCard({
           />
         </div>
       )}
+
+      {/* Optional Inline Video Player */}
+      {post.videoUrl && <VideoPlayer url={post.videoUrl} />}
 
       {/* Action Bar */}
       <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 relative">

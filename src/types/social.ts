@@ -102,6 +102,7 @@ export interface Post {
   topic: PostTopic;
   mood: string;
   imageUrl: string;
+  videoUrl?: string;
   visibility: 'public' | 'followers';
   likesCount: number;
   commentsCount: number;
