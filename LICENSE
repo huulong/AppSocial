@@ -1,21 +1,49 @@
-MIT License
-
 Copyright (c) 2026 Phùng Hữu Long (21CDTH11)
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+All Rights Reserved.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+DỰ ÁN VÀ TÀI LIỆU RIÊNG: toÀn bộ mã nguồn, tài liệu, hình ảnh, biểu tượng, thiết kế, cấu hình, dữ liệu minh họa và các tài sản đi kèm trong repository này (gọi chung là "Nội dung") thuộc quyền sở hữu của tác giả Phùng Hữu Long (21CDTH11), trừ khi có ghi chú khác.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. Không cấp quyền sử dụng
+
+Chỉ việc truy cập, xem hoặc tải repository không đồng nghĩa với việc được cấp bất kỳ quyền sử dụng, sao chép, sửa đổi, phân phối, công khai, thương mại hóa hoặc tạo sản phẩm phái sinh nào đối với Nội dung.
+
+2. Sử dụng bị hạn chế
+
+Không được sử dụng, sao chép, chỉnh sửa, dịch, đảo ngược kỹ thuật, tái xuất bản, tái phân phối hoặc tạo nội dung phái sinh từ Nội dung vì mục đích cá nhân, học thuật, thương mại, nghiên cứu hoặc mục đích khác, trừ khi tác giả cấp quyền bằng văn bản trước và riêng biệt.
+
+3. Cấm sử dụng thương mại
+
+Không được bán, cho thuê, cấp phép lại, nhúng vào sản phẩm khác, đưa vào dịch vụ SaaS, quảng bá, triển khai công khai hoặc sử dụng Nội dung để tạo doanh thu khi chưa có sự đồng ý bằng văn bản của tác giả.
+
+4. Không được chép tên hoặc thương hiệu
+
+Không được sử dụng tên "SocialApp", tên tác giả, logo, hình ảnh thương mại hoặc danh nghĩa tác giả trong quảng cáo, tài liệu, mô tả hoặc sản phẩm phân phối nếu chưa được phép bằng văn bản.
+
+5. Quyền của tác giả
+
+Tác giả giữ toàn bộ quyền sở hữu trí tuệ, quyền sửa đổi, ngừng phân phối, thay đổi điều khoản, truy thu hoặc yêu cầu xóa các bản sao không được phép.
+
+Việc truy cập repository công khai không tạo ra quyền paper license, quyền học thuật hoặc quyền phát triển nguồn mở. Repo công khai chỉ cho phép xem giao diện repo theo cài đặt GitHub và không cấp quyền sử dụng mã nguồn.
+
+6. Bằng chứng và thông báo
+
+Mọi bản sao hoặc sản phẩm sử dụng Nội dung phải giữ nguyên thông báo bản quyền này. Việc xóa, che giấu hoặc thay đổi thông báo không loại bỏ nghĩa vụ và có thể cấu thành vi phạm quyền sở hữu trí tuệ.
+
+7. Tình trạng sử dụng
+
+Nội dung được cung cấp chỉ để xem hoặc đánh giá cá nhân tại nơi lưu trữ công khai, nếu điều này không trái pháp luật và chỉ trong phạm vi cho phép của GitHub. Không có ý định cấp quyền sử dụng âm thầm, ngụ ý hoặc tiếp tục.
+
+8. Bảo đảm và trách nhiệm
+
+NỘI DUNG ĐƯỢC CUNG CẤP "NGUYÊN TRẠNG" VÀ "NHƯ ĐANG CÓ", KHÔNG CÓ BẤT KỲ BẢO ĐẢM RÕ RÀNG HAY NGỤ Ý NÀO. TÁC GIẢ KHÔNG CHỊU TRÁCH NHIỆM ĐỐI VỚI THIỆT HẠI, MẤT DỮ LIỆU, GIÁN ĐOẠN KINH DOANH, TRÁCH NHIỆM PHÁP LUẬT HOẶC THUA LỖ NÀO PHÁT SINH TỪ VIỆC SỬ DỤNG SAI QUYỀN HOẶC HÀNH VI TRUY CẬP NỘI DUNG.
+
+9. Yêu cầu cấp phép
+
+Mọi yêu cầu sử dụng phải được gửi trực tiếp cho tác giả Phùng Hữu Long (21CDTH11). Không có giấy phép nào được cấp trừ khi có thỏa thuận bằng văn bản được tác giả xác nhận.
+
+Liên hệ cấp phép: https://github.com/huulong
+
+10. Vi phạm
+
+Việc vi phạm các điều khoản trên có thể dẫn đến yêu cầu gỡ bỏ, ngừng quyền truy cập, giải quyết theo luật áp dụng và yêu cầu bồi thường thiệt hại phù hợp.
