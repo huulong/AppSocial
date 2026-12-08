@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -577,6 +578,10 @@ export function CallOverlay({
         playCallEndedTone();
         cleanupMediaAndRtc();
         onClose();
+      } else if (data.status === 'connected' && !acceptingRef.current) {
+        // Call was already answered on another tab/device
+        cleanupMediaAndRtc();
+        onClose();
       }
     });
     return unsub;
@@ -596,10 +601,20 @@ export function CallOverlay({
     setIceSlow(false);
     setDurationSec(0);
 
+    const callRef = doc(db, 'calls', incomingCall.id);
+
     try {
       const stream = await acquireLocalMedia(incomingCall.mode);
       if (unmountedRef.current) {
         stream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const preCheck = await getDoc(callRef);
+      if (!preCheck.exists() || preCheck.data().status !== 'ringing') {
+        stream?.getTracks().forEach((t) => t.stop());
+        cleanupMediaAndRtc();
+        onClose();
         return;
       }
 
@@ -614,13 +629,21 @@ export function CallOverlay({
       await pc.setRemoteDescription(
         new RTCSessionDescription({ type: 'offer', sdp: incomingCall.offerSdp })
       );
+      if (unmountedRef.current) {
+        cleanupMediaAndRtc();
+        return;
+      }
       remoteDescSetRef.current = true;
       await flushPendingCandidates(pc);
 
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      if (unmountedRef.current) {
+        cleanupMediaAndRtc();
+        return;
+      }
 
-      await updateDoc(doc(db, 'calls', incomingCall.id), {
+      await updateDoc(callRef, {
         answerSdp: (answer.sdp || '').slice(0, 15000),
         status: 'connected',
         updatedAt: serverTimestamp(),
@@ -629,6 +652,16 @@ export function CallOverlay({
       setStatusLabel('Đã bắt máy · Đang kết nối âm thanh...');
     } catch (error) {
       acceptingRef.current = false;
+      try {
+        const latest = await getDoc(callRef);
+        if (!latest.exists() || latest.data().status !== 'ringing') {
+          cleanupMediaAndRtc();
+          onClose();
+          return;
+        }
+      } catch {
+        // Fall through to structured error handler if call is unreachable
+      }
       handleFirestoreError(
         error,
         OperationType.UPDATE,
