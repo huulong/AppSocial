@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   collection,
   deleteDoc,
@@ -16,6 +16,7 @@ import {
 import {
   Bookmark,
   Check,
+  CornerDownRight,
   Flag,
   Heart,
   Image as ImageIcon,
@@ -36,14 +37,28 @@ import {
   ReactionType,
 } from '../types/social';
 import { Avatar } from './Avatar';
+import { MentionAutocomplete } from './MentionAutocomplete';
+import {
+  extractMentionedUids,
+  getActiveMentionQuery,
+  MentionText,
+} from './MentionText';
+import { ResolvedImage } from './ResolvedImage';
 
 interface PostCardProps {
   post: Post;
   currentUser: PublicProfile;
+  profiles?: PublicProfile[];
   isBookmarked: boolean;
   isOperator?: boolean;
   onSelectAuthor: (uid: string) => void;
   onBookmarkChanged: (postId: string, saved: boolean) => void;
+}
+
+interface ReplyTarget {
+  parentCommentId: string;
+  userId: string;
+  name: string;
 }
 
 const REPORT_REASONS = [
@@ -56,6 +71,7 @@ const REPORT_REASONS = [
 export function PostCard({
   post,
   currentUser,
+  profiles = [],
   isBookmarked,
   isOperator = false,
   onSelectAuthor,
@@ -66,6 +82,12 @@ export function PostCard({
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<PostComment[]>([]);
   const [commentText, setCommentText] = useState('');
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
+  const [mentionState, setMentionState] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
   const [submittingComment, setSubmittingComment] = useState(false);
 
   const [editing, setEditing] = useState(false);
@@ -76,7 +98,6 @@ export function PostCard({
   const [reportSent, setReportSent] = useState(false);
 
   const [copied, setCopied] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
 
   const commentInputRef = useRef<HTMLInputElement>(null);
   const isOwner = post.authorId === currentUser.uid;
@@ -106,7 +127,7 @@ export function PostCard({
   useEffect(() => {
     if (!commentsOpen) return;
     const commentsPath = `posts/${post.id}/comments`;
-    const q = query(collection(db, commentsPath), limit(50));
+    const q = query(collection(db, commentsPath), limit(80));
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
@@ -128,6 +149,34 @@ export function PostCard({
     return unsubscribe;
   }, [commentsOpen, post.id]);
 
+  // Organize comments into top-level and threaded replies
+  const { topComments, repliesByParent } = useMemo(() => {
+    const topIds = new Set<string>();
+    const tops: PostComment[] = [];
+    const repliesMap = new Map<string, PostComment[]>();
+
+    comments.forEach((c) => {
+      if (!c.parentCommentId) {
+        topIds.add(c.id);
+        tops.push(c);
+      }
+    });
+
+    comments.forEach((c) => {
+      if (c.parentCommentId) {
+        if (topIds.has(c.parentCommentId)) {
+          const arr = repliesMap.get(c.parentCommentId) || [];
+          arr.push(c);
+          repliesMap.set(c.parentCommentId, arr);
+        } else {
+          tops.push(c);
+        }
+      }
+    });
+
+    return { topComments: tops, repliesByParent: repliesMap };
+  }, [comments]);
+
   const handleReact = async (type: ReactionType) => {
     setShowReactionPicker(false);
     const reactionRef = doc(db, 'posts', post.id, 'reactions', currentUser.uid);
@@ -135,7 +184,6 @@ export function PostCard({
 
     try {
       if (myReaction === type) {
-        // Remove reaction
         setMyReaction(null);
         const batch = writeBatch(db);
         batch.delete(reactionRef);
@@ -145,11 +193,9 @@ export function PostCard({
         });
         await batch.commit();
       } else if (myReaction) {
-        // Change reaction type
         setMyReaction(type);
         await updateDoc(reactionRef, { type });
       } else {
-        // Add reaction
         setMyReaction(type);
         const batch = writeBatch(db);
         batch.set(reactionRef, {
@@ -186,6 +232,46 @@ export function PostCard({
     }
   };
 
+  const handleCommentInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value.slice(0, 600);
+    setCommentText(val);
+    const cursor = e.target.selectionStart ?? val.length;
+    const active = getActiveMentionQuery(val, cursor);
+    setMentionState(active ? { ...active, end: cursor } : null);
+  };
+
+  const handleSelectMention = (profile: PublicProfile) => {
+    if (!mentionState) return;
+    const before = commentText.slice(0, mentionState.start);
+    const after = commentText.slice(mentionState.end);
+    const inserted = `@${profile.displayName} `;
+    const nextText = `${before}${inserted}${after}`.slice(0, 600);
+    setCommentText(nextText);
+    setMentionState(null);
+    window.setTimeout(() => {
+      if (commentInputRef.current) {
+        const pos = before.length + inserted.length;
+        commentInputRef.current.focus();
+        commentInputRef.current.setSelectionRange(pos, pos);
+      }
+    }, 0);
+  };
+
+  const handleStartReply = (comment: PostComment) => {
+    const parentId = comment.parentCommentId || comment.id;
+    setReplyTarget({
+      parentCommentId: parentId,
+      userId: comment.authorId,
+      name: comment.authorName,
+    });
+    const tagPrefix = `@${comment.authorName} `;
+    if (!commentText.startsWith(tagPrefix)) {
+      setCommentText((prev) => `${tagPrefix}${prev}`.slice(0, 600));
+    }
+    if (!commentsOpen) setCommentsOpen(true);
+    window.setTimeout(() => commentInputRef.current?.focus(), 40);
+  };
+
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = commentText.trim().slice(0, 600);
@@ -193,6 +279,11 @@ export function PostCard({
 
     setSubmittingComment(true);
     const commentId = `c_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
+    const mentions = extractMentionedUids(trimmed, profiles);
+    const parentCommentId = replyTarget?.parentCommentId || '';
+    const replyToUserId = replyTarget?.userId || '';
+    const replyToName = replyTarget?.name?.slice(0, 80) || '';
+
     try {
       const batch = writeBatch(db);
       batch.set(doc(db, 'posts', post.id, 'comments', commentId), {
@@ -200,14 +291,38 @@ export function PostCard({
         authorName: currentUser.displayName.slice(0, 80),
         authorAvatar: currentUser.avatarUrl.slice(0, 500),
         text: trimmed,
+        parentCommentId,
+        replyToUserId,
+        replyToName,
+        mentions,
         createdAt: serverTimestamp(),
       });
       batch.update(doc(db, 'posts', post.id), {
         commentsCount: increment(1),
         updatedAt: serverTimestamp(),
       });
-      if (post.authorId !== currentUser.uid) {
-        const notifId = `n_${Date.now()}_${currentUser.uid.slice(0, 5)}`;
+
+      const notifiedUsers = new Set<string>([currentUser.uid]);
+      const nowMs = Date.now();
+
+      if (replyToUserId && !notifiedUsers.has(replyToUserId)) {
+        notifiedUsers.add(replyToUserId);
+        const notifId = `n_${nowMs}_r_${currentUser.uid.slice(0, 4)}`;
+        batch.set(doc(db, 'users', replyToUserId, 'notifications', notifId), {
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName.slice(0, 80),
+          actorAvatar: currentUser.avatarUrl.slice(0, 500),
+          type: 'reply',
+          postId: post.id,
+          preview: trimmed.slice(0, 120),
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      if (!notifiedUsers.has(post.authorId)) {
+        notifiedUsers.add(post.authorId);
+        const notifId = `n_${nowMs}_c_${currentUser.uid.slice(0, 4)}`;
         batch.set(doc(db, 'users', post.authorId, 'notifications', notifId), {
           actorId: currentUser.uid,
           actorName: currentUser.displayName.slice(0, 80),
@@ -219,8 +334,29 @@ export function PostCard({
           createdAt: serverTimestamp(),
         });
       }
+
+      mentions
+        .filter((mUid) => !notifiedUsers.has(mUid))
+        .slice(0, 5)
+        .forEach((mUid, idx) => {
+          notifiedUsers.add(mUid);
+          const notifId = `n_${nowMs}_m${idx}_${currentUser.uid.slice(0, 4)}`;
+          batch.set(doc(db, 'users', mUid, 'notifications', notifId), {
+            actorId: currentUser.uid,
+            actorName: currentUser.displayName.slice(0, 80),
+            actorAvatar: currentUser.avatarUrl.slice(0, 500),
+            type: 'mention',
+            postId: post.id,
+            preview: trimmed.slice(0, 120),
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        });
+
       await batch.commit();
       setCommentText('');
+      setReplyTarget(null);
+      setMentionState(null);
       if (!commentsOpen) setCommentsOpen(true);
     } catch (error) {
       handleFirestoreError(
@@ -342,6 +478,73 @@ export function PostCard({
 
   const activeReactionMeta = REACTION_OPTIONS.find((r) => r.type === myReaction);
 
+  const renderCommentItem = (c: PostComment, isReply = false) => {
+    const canDelete = c.authorId === currentUser.uid || isOwner || isOperator;
+    return (
+      <div
+        key={c.id}
+        className={`flex items-start justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm ${
+          isReply ? 'bg-slate-50/75' : 'bg-slate-50'
+        }`}
+      >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => onSelectAuthor(c.authorId)}
+            className="shrink-0 cursor-pointer"
+          >
+            <Avatar src={c.authorAvatar} name={c.authorName} size="sm" />
+          </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => onSelectAuthor(c.authorId)}
+                className="font-semibold text-slate-900 hover:text-[#0066D6] cursor-pointer"
+              >
+                {c.authorName}
+              </button>
+              <span aria-hidden="true" className="text-slate-400">
+                ·
+              </span>
+              <span className="text-slate-500">
+                {formatTimeAgo(c.createdAt)}
+              </span>
+            </div>
+            <p className="text-slate-800 mt-0.5 break-words leading-snug">
+              <MentionText
+                text={c.text}
+                profiles={profiles}
+                onSelectProfile={onSelectAuthor}
+              />
+            </p>
+            <div className="mt-1 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => handleStartReply(c)}
+                className="text-xs font-semibold text-slate-500 hover:text-[#0066D6] inline-flex items-center gap-1 cursor-pointer py-0.5"
+              >
+                <CornerDownRight className="w-3 h-3" aria-hidden="true" />
+                <span>Trả lời</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {canDelete && (
+          <button
+            type="button"
+            onClick={() => handleDeleteComment(c.id)}
+            aria-label="Xóa bình luận"
+            className="min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <article className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
       {/* Header */}
@@ -351,11 +554,7 @@ export function PostCard({
           onClick={() => onSelectAuthor(post.authorId)}
           className="flex items-center gap-3 min-w-0 text-left group cursor-pointer"
         >
-          <Avatar
-            src={post.authorAvatar}
-            name={post.authorName}
-            size="md"
-          />
+          <Avatar src={post.authorAvatar} name={post.authorName} size="md" />
           <div className="min-w-0">
             <div className="font-semibold text-[15px] text-slate-900 group-hover:text-[#0066D6] transition-colors truncate">
               {post.authorName}
@@ -481,34 +680,34 @@ export function PostCard({
         </form>
       ) : (
         <p className="text-[15px] leading-relaxed text-slate-900 whitespace-pre-wrap break-words">
-          {post.text}
+          <MentionText
+            text={post.text}
+            profiles={profiles}
+            onSelectProfile={onSelectAuthor}
+          />
         </p>
       )}
 
-      {/* Optional Post Image with Fallback */}
+      {/* Optional Post Image with Media Resolver + Fallback */}
       {post.imageUrl && (
         <div className="rounded-xl overflow-hidden border border-slate-200/80 bg-slate-100">
-          {!imageFailed ? (
-            <img
-              src={post.imageUrl}
-              alt={`Ảnh bài viết của ${post.authorName}`}
-              referrerPolicy="no-referrer"
-              onError={() => setImageFailed(true)}
-              className="w-full max-h-[420px] object-cover"
-            />
-          ) : (
-            <div className="h-48 bg-gradient-to-br from-slate-100 to-slate-200 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs p-4">
-              <ImageIcon className="w-6 h-6 text-slate-400" aria-hidden="true" />
-              <span>Không thể hiển thị hình ảnh đính kèm</span>
-            </div>
-          )}
+          <ResolvedImage
+            src={post.imageUrl}
+            alt={`Ảnh bài viết của ${post.authorName}`}
+            className="w-full max-h-[420px] object-cover"
+            fallback={
+              <div className="h-48 bg-gradient-to-br from-slate-100 to-slate-200 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs p-4">
+                <ImageIcon className="w-6 h-6 text-slate-400" aria-hidden="true" />
+                <span>Không thể hiển thị hình ảnh đính kèm</span>
+              </div>
+            }
+          />
         </div>
       )}
 
       {/* Action Bar */}
       <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 relative">
         <div className="flex items-center gap-1">
-          {/* Reaction Button + Picker */}
           <div className="relative">
             <button
               type="button"
@@ -616,54 +815,24 @@ export function PostCard({
       {/* Comments Section */}
       <div className="pt-2 border-t border-slate-100 space-y-3">
         {commentsOpen && (
-          <div className="space-y-2">
-            {comments.length === 0 ? (
+          <div className="space-y-2.5">
+            {topComments.length === 0 ? (
               <p className="text-xs text-slate-500 py-1">
                 Chưa có bình luận nào. Hãy là người đầu tiên!
               </p>
             ) : (
-              <ul className="space-y-2">
-                {comments.map((c) => {
-                  const canDelete =
-                    c.authorId === currentUser.uid || isOwner || isOperator;
+              <ul className="space-y-2.5">
+                {topComments.map((c) => {
+                  const replies = repliesByParent.get(c.id) || [];
                   return (
-                    <li
-                      key={c.id}
-                      className="flex items-start justify-between gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm"
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <Avatar
-                          src={c.authorAvatar}
-                          name={c.authorName}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-xs">
-                            <span className="font-semibold text-slate-900">
-                              {c.authorName}
-                            </span>
-                            <span aria-hidden="true" className="text-slate-400">
-                              ·
-                            </span>
-                            <span className="text-slate-500">
-                              {formatTimeAgo(c.createdAt)}
-                            </span>
-                          </div>
-                          <p className="text-slate-800 mt-0.5 break-words leading-snug">
-                            {c.text}
-                          </p>
-                        </div>
-                      </div>
-
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteComment(c.id)}
-                          aria-label="Xóa bình luận"
-                          className="min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
+                    <li key={c.id} className="space-y-2">
+                      {renderCommentItem(c, false)}
+                      {replies.length > 0 && (
+                        <ul className="ml-6 sm:ml-9 pl-3 border-l-2 border-slate-200 space-y-2">
+                          {replies.map((r) => (
+                            <li key={r.id}>{renderCommentItem(r, true)}</li>
+                          ))}
+                        </ul>
                       )}
                     </li>
                   );
@@ -673,29 +842,64 @@ export function PostCard({
           </div>
         )}
 
-        <form onSubmit={handleAddComment} className="flex items-center gap-2">
-          <label htmlFor={`cmt-${post.id}`} className="sr-only">
-            Viết bình luận
-          </label>
-          <input
-            ref={commentInputRef}
-            id={`cmt-${post.id}`}
-            type="text"
-            value={commentText}
-            onChange={(e) => setCommentText(e.target.value.slice(0, 600))}
-            placeholder="Viết bình luận..."
-            maxLength={600}
-            className="flex-1 min-h-[42px] rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0066D6] focus:outline-none focus:ring-2 focus:ring-[#0066D6]/20"
-          />
-          <button
-            type="submit"
-            disabled={!commentText.trim() || submittingComment}
-            className="min-h-[42px] px-4 rounded-full bg-[#0066D6] text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[#0055B8] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
+        <div className="space-y-1.5">
+          {replyTarget && (
+            <div className="flex items-center justify-between text-xs text-slate-600 bg-[#0066D6]/5 border border-[#0066D6]/20 rounded-xl px-3 py-1.5">
+              <span>
+                Đang trả lời{' '}
+                <strong className="text-slate-900">{replyTarget.name}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setReplyTarget(null)}
+                aria-label="Hủy trả lời"
+                className="text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <form
+            onSubmit={handleAddComment}
+            className="flex items-center gap-2 relative"
           >
-            <span>Gửi</span>
-            <Send className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </form>
+            {mentionState && (
+              <MentionAutocomplete
+                query={mentionState.query}
+                profiles={profiles}
+                currentUserId={currentUser.uid}
+                onSelect={handleSelectMention}
+                position="top"
+              />
+            )}
+            <label htmlFor={`cmt-${post.id}`} className="sr-only">
+              Viết bình luận
+            </label>
+            <input
+              ref={commentInputRef}
+              id={`cmt-${post.id}`}
+              type="text"
+              value={commentText}
+              onChange={handleCommentInputChange}
+              placeholder={
+                replyTarget
+                  ? `Trả lời ${replyTarget.name} (gõ @ để gắn thẻ)...`
+                  : 'Viết bình luận (gõ @ để gắn thẻ bạn bè)...'
+              }
+              maxLength={600}
+              className="flex-1 min-h-[42px] rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0066D6] focus:outline-none focus:ring-2 focus:ring-[#0066D6]/20"
+            />
+            <button
+              type="submit"
+              disabled={!commentText.trim() || submittingComment}
+              className="min-h-[42px] px-4 rounded-full bg-[#0066D6] text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[#0055B8] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer shrink-0"
+            >
+              <span>Gửi</span>
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </form>
+        </div>
       </div>
     </article>
   );

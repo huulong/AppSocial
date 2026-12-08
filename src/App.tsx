@@ -51,6 +51,7 @@ import {
   ContentReport,
   CURATED_GALLERY,
   DEFAULT_COVER_IMAGE,
+  FriendRequest,
   makeSafeHandle,
   NavTab,
   NotificationItem,
@@ -78,6 +79,7 @@ function SocialAppContent() {
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
+  const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const [hasAdminDoc, setHasAdminDoc] = useState(false);
   const [reports, setReports] = useState<ContentReport[]>([]);
@@ -317,6 +319,25 @@ function SocialAppContent() {
       }
     );
 
+    const unsubFriendReqs = onSnapshot(
+      query(
+        collection(db, 'friendRequests'),
+        where('participants', 'array-contains', uid),
+        limit(100)
+      ),
+      (snap) => {
+        setFriendRequests(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<FriendRequest, 'id'>),
+          }))
+        );
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'friendRequests');
+      }
+    );
+
     getDocs(query(collection(db, 'users', uid, 'bookmarks'), limit(100)))
       .then((snap) => {
         setBookmarkedIds(new Set(snap.docs.map((d) => d.id)));
@@ -333,6 +354,7 @@ function SocialAppContent() {
       unsubProfiles();
       unsubNotifs();
       unsubFollowing();
+      unsubFriendReqs();
     };
   }, [authReady, uid]);
 
@@ -417,13 +439,33 @@ function SocialAppContent() {
     [notifications]
   );
 
+  const pendingFriendReqCount = useMemo(
+    () =>
+      friendRequests.filter((r) => r.toId === uid && r.status === 'pending')
+        .length,
+    [friendRequests, uid]
+  );
+
+  const friendIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!uid) return ids;
+    friendRequests.forEach((r) => {
+      if (r.status === 'accepted') {
+        ids.add(r.fromId === uid ? r.toId : r.fromId);
+      }
+    });
+    return ids;
+  }, [friendRequests, uid]);
+
   const filteredFeedPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return posts.filter((post) => {
       if (feedMode === 'following') {
-        const isSelfOrFollowed =
-          post.authorId === uid || followingIds.has(post.authorId);
-        if (!isSelfOrFollowed) return false;
+        const isSelfOrConnected =
+          post.authorId === uid ||
+          followingIds.has(post.authorId) ||
+          friendIds.has(post.authorId);
+        if (!isSelfOrConnected) return false;
       }
       if (feedMode === 'saved' && !bookmarkedIds.has(post.id)) {
         return false;
@@ -439,7 +481,16 @@ function SocialAppContent() {
       }
       return true;
     });
-  }, [posts, feedMode, topicFilter, searchQuery, uid, followingIds, bookmarkedIds]);
+  }, [
+    posts,
+    feedMode,
+    topicFilter,
+    searchQuery,
+    uid,
+    followingIds,
+    friendIds,
+    bookmarkedIds,
+  ]);
 
   const handleBookmarkChanged = (postId: string, saved: boolean) => {
     setBookmarkedIds((prev) => {
@@ -509,6 +560,7 @@ function SocialAppContent() {
         authorName: currentUserProfile.displayName.slice(0, 80),
         authorAvatar: currentUserProfile.avatarUrl.slice(0, 500),
         text: 'Chúc mọi người một ngày thật nhiều năng lượng tích cực!',
+        imageUrl: '',
         theme: 'sunset',
         visibility: 'public',
         createdAt: serverTimestamp(),
@@ -602,13 +654,18 @@ function SocialAppContent() {
             <button
               type="button"
               onClick={() => setActiveTab('explore')}
-              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'explore'
                   ? 'text-[#0066D6] font-semibold'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Khám phá
+              <span>Bạn bè</span>
+              {pendingFriendReqCount > 0 && (
+                <span className="text-xs font-bold text-rose-600 tabular-nums">
+                  ({pendingFriendReqCount})
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -843,7 +900,10 @@ function SocialAppContent() {
                 isOperator={isOperator}
               />
 
-              <PostComposer currentUser={currentUserProfile} />
+              <PostComposer
+                currentUser={currentUserProfile}
+                profiles={profiles}
+              />
 
               {/* Search & Feed Filter Controls */}
               <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3">
@@ -960,6 +1020,7 @@ function SocialAppContent() {
                       key={post.id}
                       post={post}
                       currentUser={currentUserProfile}
+                      profiles={profiles}
                       isBookmarked={bookmarkedIds.has(post.id)}
                       isOperator={isOperator}
                       onSelectAuthor={openProfile}
@@ -977,6 +1038,7 @@ function SocialAppContent() {
             currentUser={currentUserProfile}
             profiles={profiles}
             followingIds={followingIds}
+            friendRequests={friendRequests}
             onSelectProfile={openProfile}
             onStartChat={openChatWith}
           />
@@ -996,6 +1058,7 @@ function SocialAppContent() {
             uid={currentUserProfile.uid}
             notifications={notifications}
             onNavigateProfile={openProfile}
+            onNavigateExplore={() => setActiveTab('explore')}
             onNavigateFeed={() => setActiveTab('feed')}
           />
         )}
@@ -1004,9 +1067,11 @@ function SocialAppContent() {
           <ProfileView
             profile={viewedProfile}
             currentUser={currentUserProfile}
+            profiles={profiles}
             posts={posts}
             bookmarkedIds={bookmarkedIds}
             followingIds={followingIds}
+            friendRequests={friendRequests}
             isOperator={isOperator}
             onSelectAuthor={openProfile}
             onBookmarkChanged={handleBookmarkChanged}
@@ -1073,7 +1138,9 @@ function SocialAppContent() {
           }`}
         >
           <Compass className="w-5 h-5" aria-hidden="true" />
-          <span className="text-[10px] font-medium">Khám phá</span>
+          <span className="text-[10px] font-medium">
+            Bạn bè{pendingFriendReqCount > 0 ? ` (${pendingFriendReqCount})` : ''}
+          </span>
         </button>
 
         <button

@@ -1,14 +1,32 @@
 import React, { useMemo, useState } from 'react';
 import { doc, increment, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { MapPin, MessageSquare, Search, UserCheck, UserPlus } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  MapPin,
+  MessageSquare,
+  Search,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { PublicProfile } from '../types/social';
+import { FriendRequest, PublicProfile } from '../types/social';
+import {
+  acceptFriendRequest,
+  cancelOrRemoveFriend,
+  getFriendRelation,
+  sendFriendRequest,
+} from '../utils/friends';
 import { Avatar } from './Avatar';
 
 interface ExplorePeopleViewProps {
   currentUser: PublicProfile;
   profiles: PublicProfile[];
   followingIds: Set<string>;
+  friendRequests: FriendRequest[];
   onSelectProfile: (uid: string) => void;
   onStartChat: (target: PublicProfile) => void;
 }
@@ -17,17 +35,51 @@ export function ExplorePeopleView({
   currentUser,
   profiles,
   followingIds,
+  friendRequests,
   onSelectProfile,
   onStartChat,
 }: ExplorePeopleViewProps) {
   const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<'all' | 'friends' | 'sent'>('all');
   const [busyUid, setBusyUid] = useState<string | null>(null);
+  const [friendBusyId, setFriendBusyId] = useState<string | null>(null);
+
+  const incomingRequests = useMemo(
+    () =>
+      friendRequests.filter(
+        (r) => r.toId === currentUser.uid && r.status === 'pending'
+      ),
+    [friendRequests, currentUser.uid]
+  );
+
+  const friendIds = useMemo(() => {
+    const ids = new Set<string>();
+    friendRequests.forEach((r) => {
+      if (r.status === 'accepted') {
+        const other = r.fromId === currentUser.uid ? r.toId : r.fromId;
+        ids.add(other);
+      }
+    });
+    return ids;
+  }, [friendRequests, currentUser.uid]);
+
+  const outgoingIds = useMemo(() => {
+    const ids = new Set<string>();
+    friendRequests.forEach((r) => {
+      if (r.status === 'pending' && r.fromId === currentUser.uid) {
+        ids.add(r.toId);
+      }
+    });
+    return ids;
+  }, [friendRequests, currentUser.uid]);
 
   const filteredProfiles = useMemo(() => {
     const q = search.trim().toLowerCase();
     return profiles
       .filter((p) => p.uid !== currentUser.uid)
       .filter((p) => {
+        if (tab === 'friends' && !friendIds.has(p.uid)) return false;
+        if (tab === 'sent' && !outgoingIds.has(p.uid)) return false;
         if (!q) return true;
         return (
           p.displayName.toLowerCase().includes(q) ||
@@ -36,7 +88,7 @@ export function ExplorePeopleView({
           p.location.toLowerCase().includes(q)
         );
       });
-  }, [profiles, currentUser.uid, search]);
+  }, [profiles, currentUser.uid, search, tab, friendIds, outgoingIds]);
 
   const handleToggleFollow = async (target: PublicProfile) => {
     if (busyUid) return;
@@ -118,16 +170,153 @@ export function ExplorePeopleView({
     }
   };
 
+  const handleFriendAction = async (target: PublicProfile) => {
+    if (friendBusyId) return;
+    setFriendBusyId(target.uid);
+    try {
+      const { relation, record } = getFriendRelation(
+        currentUser.uid,
+        target.uid,
+        friendRequests
+      );
+      if (relation === 'none') {
+        await sendFriendRequest(currentUser, target);
+      } else if (relation === 'incoming' && record) {
+        await acceptFriendRequest(currentUser, record);
+      } else if (record) {
+        await cancelOrRemoveFriend(record.id);
+      }
+    } finally {
+      setFriendBusyId(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
+      {/* Incoming Friend Requests */}
+      {incomingRequests.length > 0 && (
+        <section
+          aria-label="Lời mời kết bạn"
+          className="bg-white rounded-2xl border border-[#0066D6]/25 p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+              <span>Lời mời kết bạn ({incomingRequests.length})</span>
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {incomingRequests.map((req) => (
+              <div
+                key={req.id}
+                className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectProfile(req.fromId)}
+                  className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+                >
+                  <Avatar
+                    src={req.fromAvatar}
+                    name={req.fromName}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-slate-900 truncate">
+                      {req.fromName}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      Muốn kết bạn với bạn
+                    </div>
+                  </div>
+                </button>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={friendBusyId === req.fromId}
+                    onClick={async () => {
+                      setFriendBusyId(req.fromId);
+                      try {
+                        await acceptFriendRequest(currentUser, req);
+                      } finally {
+                        setFriendBusyId(null);
+                      }
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#0066D6] hover:bg-[#0055B8] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Chấp nhận</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={friendBusyId === req.fromId}
+                    onClick={async () => {
+                      setFriendBusyId(req.fromId);
+                      try {
+                        await cancelOrRemoveFriend(req.id);
+                      } finally {
+                        setFriendBusyId(null);
+                      }
+                    }}
+                    aria-label="Từ chối lời mời"
+                    className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Search & Tabs Header */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
         <div>
           <h1 className="font-display text-xl font-bold text-slate-900">
-            Khám phá cộng đồng
+            Bạn bè & Cộng đồng
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Tìm kiếm thành viên, theo dõi để cập nhật bảng tin và bắt đầu trò chuyện.
+            Kết bạn, theo dõi thành viên và trò chuyện trực tiếp.
           </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-fit">
+          <button
+            type="button"
+            onClick={() => setTab('all')}
+            className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              tab === 'all'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Tất cả ({Math.max(0, profiles.length - 1)})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('friends')}
+            className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              tab === 'friends'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Bạn bè ({friendIds.size})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('sent')}
+            className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              tab === 'sent'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Đã gửi lời mời ({outgoingIds.size})
+          </button>
         </div>
 
         <div className="relative">
@@ -147,12 +336,22 @@ export function ExplorePeopleView({
 
       {filteredProfiles.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-sm text-slate-600">
-          Chưa có thành viên nào khác phù hợp với tìm kiếm của bạn. Khi bạn bè đăng nhập vào SocialApp, hồ sơ của họ sẽ xuất hiện tại đây.
+          {tab === 'friends'
+            ? 'Bạn chưa kết bạn với ai. Hãy gửi lời mời kết bạn cho thành viên bạn quen!'
+            : tab === 'sent'
+              ? 'Không có lời mời kết bạn nào đang chờ phản hồi.'
+              : 'Chưa có thành viên nào khác phù hợp với tìm kiếm của bạn.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredProfiles.map((person) => {
             const isFollowing = followingIds.has(person.uid);
+            const { relation } = getFriendRelation(
+              currentUser.uid,
+              person.uid,
+              friendRequests
+            );
+
             return (
               <div
                 key={person.uid}
@@ -205,37 +404,73 @@ export function ExplorePeopleView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
-                    disabled={busyUid === person.uid}
-                    onClick={() => handleToggleFollow(person)}
-                    className={`flex-1 min-h-[44px] rounded-xl px-4 py-2 text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                      isFollowing
-                        ? 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-                        : 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
+                    disabled={friendBusyId === person.uid}
+                    onClick={() => handleFriendAction(person)}
+                    className={`flex-1 min-h-[42px] rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      relation === 'friends'
+                        ? 'bg-emerald-50 text-emerald-700 hover:bg-rose-50 hover:text-rose-700'
+                        : relation === 'incoming'
+                          ? 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
+                          : relation === 'outgoing'
+                            ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            : 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
                     }`}
                   >
-                    {isFollowing ? (
+                    {relation === 'friends' ? (
                       <>
                         <UserCheck className="w-4 h-4" aria-hidden="true" />
-                        <span>Đang theo dõi</span>
+                        <span>Bạn bè</span>
+                      </>
+                    ) : relation === 'incoming' ? (
+                      <>
+                        <Check className="w-4 h-4" aria-hidden="true" />
+                        <span>Chấp nhận kết bạn</span>
+                      </>
+                    ) : relation === 'outgoing' ? (
+                      <>
+                        <Clock className="w-4 h-4" aria-hidden="true" />
+                        <span>Đã gửi lời mời</span>
                       </>
                     ) : (
                       <>
                         <UserPlus className="w-4 h-4" aria-hidden="true" />
-                        <span>Theo dõi</span>
+                        <span>Kết bạn</span>
                       </>
                     )}
                   </button>
 
                   <button
                     type="button"
+                    disabled={busyUid === person.uid}
+                    onClick={() => handleToggleFollow(person)}
+                    title={isFollowing ? 'Bỏ theo dõi' : 'Theo dõi'}
+                    className={`min-h-[42px] px-3 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      isFollowing
+                        ? 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isFollowing ? (
+                      <UserMinus className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <UserPlus className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isFollowing ? 'Đang theo dõi' : 'Theo dõi'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => onStartChat(person)}
-                    className="min-h-[44px] px-4 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-sm font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    aria-label={`Nhắn tin với ${person.displayName}`}
+                    className="min-h-[42px] px-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <MessageSquare className="w-4 h-4" aria-hidden="true" />
-                    <span>Nhắn tin</span>
+                    <span className="hidden sm:inline">Nhắn tin</span>
                   </button>
                 </div>
               </div>

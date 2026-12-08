@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { doc, increment, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { Image as ImageIcon, Smile, X } from 'lucide-react';
+import { AtSign, Image as ImageIcon, Smile, Upload, X } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CURATED_GALLERY,
@@ -8,16 +8,25 @@ import {
   PostTopic,
   PublicProfile,
 } from '../types/social';
+import { uploadImageToMedia } from '../utils/mediaUpload';
 import { Avatar } from './Avatar';
+import { MentionAutocomplete } from './MentionAutocomplete';
+import { extractMentionedUids, getActiveMentionQuery } from './MentionText';
+import { ResolvedImage } from './ResolvedImage';
 
 interface PostComposerProps {
   currentUser: PublicProfile;
+  profiles?: PublicProfile[];
   onPostCreated?: () => void;
 }
 
 const MOOD_SUGGESTIONS = ['Vui vẻ', 'Hào hứng', 'Thư giãn', 'Suy tư', 'Bận rộn'];
 
-export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) {
+export function PostComposer({
+  currentUser,
+  profiles = [],
+  onPostCreated,
+}: PostComposerProps) {
   const [text, setText] = useState('');
   const [topic, setTopic] = useState<PostTopic>('Cuộc sống');
   const [mood, setMood] = useState('');
@@ -25,15 +34,90 @@ export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) 
   const [visibility, setVisibility] = useState<'public' | 'followers'>('public');
   const [showMediaPanel, setShowMediaPanel] = useState(false);
   const [showMoodPanel, setShowMoodPanel] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [mentionState, setMentionState] = useState<{
+    start: number;
+    end: number;
+    query: string;
+  } | null>(null);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value.slice(0, 2000);
+    setText(val);
+    const cursor = e.target.selectionStart ?? val.length;
+    const active = getActiveMentionQuery(val, cursor);
+    setMentionState(active ? { ...active, end: cursor } : null);
+  };
+
+  const handleSelectMention = (profile: PublicProfile) => {
+    if (!mentionState) return;
+    const before = text.slice(0, mentionState.start);
+    const after = text.slice(mentionState.end);
+    const inserted = `@${profile.displayName} `;
+    const nextText = `${before}${inserted}${after}`.slice(0, 2000);
+    setText(nextText);
+    setMentionState(null);
+    window.setTimeout(() => {
+      if (textareaRef.current) {
+        const pos = before.length + inserted.length;
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(pos, pos);
+      }
+    }, 0);
+  };
+
+  const handleInsertAtSymbol = () => {
+    const el = textareaRef.current;
+    const cursor = el?.selectionStart ?? text.length;
+    const prefix = cursor > 0 && !/\s/.test(text.charAt(cursor - 1)) ? ' @' : '@';
+    const nextText = (
+      text.slice(0, cursor) +
+      prefix +
+      text.slice(cursor)
+    ).slice(0, 2000);
+    setText(nextText);
+    const nextCursor = cursor + prefix.length;
+    setMentionState({ start: nextCursor - 1, end: nextCursor, query: '' });
+    window.setTimeout(() => {
+      el?.focus();
+      el?.setSelectionRange(nextCursor, nextCursor);
+    }, 0);
+  };
+
+  const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError('');
+    setUploadingImage(true);
+    try {
+      const mediaRef = await uploadImageToMedia(file, currentUser.uid, 'post');
+      setImageUrl(mediaRef);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Không thể tải ảnh lên.'
+      );
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedText = text.trim().slice(0, 2000);
-    if (!trimmedText || submitting) return;
+    if (!trimmedText || submitting || uploadingImage) return;
 
     setSubmitting(true);
     const postId = `p_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
+    const mentionedUids = extractMentionedUids(trimmedText, profiles).filter(
+      (id) => id !== currentUser.uid
+    );
 
     try {
       const batch = writeBatch(db);
@@ -56,11 +140,28 @@ export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) 
         postsCount: increment(1),
         updatedAt: serverTimestamp(),
       });
+      if (visibility === 'public') {
+        mentionedUids.slice(0, 5).forEach((targetUid, idx) => {
+          const notifId = `n_${Date.now()}_${idx}_${currentUser.uid.slice(0, 4)}`;
+          batch.set(doc(db, 'users', targetUid, 'notifications', notifId), {
+            actorId: currentUser.uid,
+            actorName: currentUser.displayName.slice(0, 80),
+            actorAvatar: currentUser.avatarUrl.slice(0, 500),
+            type: 'mention',
+            postId,
+            preview: trimmedText.slice(0, 120),
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        });
+      }
       await batch.commit();
 
       setText('');
       setMood('');
       setImageUrl('');
+      setUploadError('');
+      setMentionState(null);
       setShowMediaPanel(false);
       setShowMoodPanel(false);
       onPostCreated?.();
@@ -83,18 +184,30 @@ export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) 
           size="md"
         />
         <div className="flex-1 min-w-0 space-y-3">
-          <label htmlFor="composer-textarea" className="sr-only">
-            Nội dung bài viết
-          </label>
-          <textarea
-            id="composer-textarea"
-            value={text}
-            onChange={(e) => setText(e.target.value.slice(0, 2000))}
-            placeholder={`${currentUser.displayName} ơi, hôm nay bạn muốn chia sẻ điều gì?`}
-            rows={3}
-            maxLength={2000}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[15px] text-slate-900 placeholder:text-slate-500 resize-none focus:bg-white focus:border-[#0066D6] focus:outline-none focus:ring-2 focus:ring-[#0066D6]/20"
-          />
+          <div className="relative">
+            <label htmlFor="composer-textarea" className="sr-only">
+              Nội dung bài viết
+            </label>
+            <textarea
+              ref={textareaRef}
+              id="composer-textarea"
+              value={text}
+              onChange={handleTextChange}
+              placeholder={`${currentUser.displayName} ơi, hôm nay bạn muốn chia sẻ điều gì? (Gõ @ để gắn thẻ)`}
+              rows={3}
+              maxLength={2000}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[15px] text-slate-900 placeholder:text-slate-500 resize-none focus:bg-white focus:border-[#0066D6] focus:outline-none focus:ring-2 focus:ring-[#0066D6]/20"
+            />
+            {mentionState && (
+              <MentionAutocomplete
+                query={mentionState.query}
+                profiles={profiles}
+                currentUserId={currentUser.uid}
+                onSelect={handleSelectMention}
+                position="bottom"
+              />
+            )}
+          </div>
 
           {/* Selected Mood or Image Preview */}
           {(mood || imageUrl) && (
@@ -117,10 +230,9 @@ export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) 
 
               {imageUrl && (
                 <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 max-h-64">
-                  <img
+                  <ResolvedImage
                     src={imageUrl}
                     alt="Xem trước ảnh bài viết"
-                    referrerPolicy="no-referrer"
                     className="w-full max-h-64 object-cover"
                   />
                   <button
@@ -139,17 +251,32 @@ export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) 
           {/* Media Picker Panel */}
           {showMediaPanel && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
-              <label className="block text-xs font-semibold text-slate-700">
-                Dán liên kết ảnh hoặc chọn ảnh mẫu
-              </label>
-              <input
-                type="url"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value.slice(0, 500))}
-                placeholder="https://..."
-                maxLength={500}
-                className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
-              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  Tải ảnh từ máy hoặc chọn ảnh mẫu
+                </span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleUploadPhoto}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingImage}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="min-h-[36px] px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#0066D6]" aria-hidden="true" />
+                  <span>{uploadingImage ? 'Đang tải...' : 'Tải ảnh từ máy'}</span>
+                </button>
+              </div>
+
+              {uploadError && (
+                <p className="text-xs text-rose-600 font-medium">{uploadError}</p>
+              )}
+
               <div className="grid grid-cols-3 gap-2">
                 {CURATED_GALLERY.map((item) => (
                   <button
@@ -212,6 +339,15 @@ export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) 
 
               <button
                 type="button"
+                onClick={handleInsertAtSymbol}
+                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <AtSign className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+                <span>Gắn thẻ</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setShowMoodPanel((v) => !v);
                   setShowMediaPanel(false);
@@ -250,7 +386,7 @@ export function PostComposer({ currentUser, onPostCreated }: PostComposerProps) 
 
             <button
               type="submit"
-              disabled={!text.trim() || submitting}
+              disabled={!text.trim() || submitting || uploadingImage}
               className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0066D6] text-white text-sm font-semibold hover:bg-[#0055B8] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {submitting ? 'Đang đăng...' : 'Đăng bài'}

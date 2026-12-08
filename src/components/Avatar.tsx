@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getInitials } from '../types/social';
+import { useResolvedMediaUrl } from '../utils/mediaUpload';
 
 interface AvatarProps {
   src?: string;
@@ -16,12 +17,17 @@ const SIZE_CLASSES: Record<'sm' | 'md' | 'lg' | 'xl', string> = {
 };
 
 export function Avatar({ src, name, size = 'md', className = '' }: AvatarProps) {
+  const resolvedSrc = useResolvedMediaUrl(src);
   const [imgError, setImgError] = useState(false);
 
-  if (src && !imgError) {
+  useEffect(() => {
+    setImgError(false);
+  }, [resolvedSrc]);
+
+  if (resolvedSrc && !imgError) {
     return (
       <img
-        src={src}
+        src={resolvedSrc}
         alt={name}
         referrerPolicy="no-referrer"
         onError={() => setImgError(true)}

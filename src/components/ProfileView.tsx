@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   doc,
   increment,
@@ -8,12 +8,17 @@ import {
 } from 'firebase/firestore';
 import {
   Briefcase,
+  Camera,
+  Check,
+  Clock,
   MapPin,
   MessageSquare,
   Pencil,
   Phone,
+  Upload,
   UserCheck,
   UserPlus,
+  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -21,18 +26,29 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CallMode,
   DEFAULT_COVER_IMAGE,
+  FriendRequest,
   Post,
   PublicProfile,
 } from '../types/social';
+import {
+  acceptFriendRequest,
+  cancelOrRemoveFriend,
+  getFriendRelation,
+  sendFriendRequest,
+} from '../utils/friends';
+import { uploadImageToMedia } from '../utils/mediaUpload';
 import { Avatar } from './Avatar';
 import { PostCard } from './PostCard';
+import { ResolvedImage } from './ResolvedImage';
 
 interface ProfileViewProps {
   profile: PublicProfile;
   currentUser: PublicProfile;
+  profiles: PublicProfile[];
   posts: Post[];
   bookmarkedIds: Set<string>;
   followingIds: Set<string>;
+  friendRequests: FriendRequest[];
   isOperator?: boolean;
   onSelectAuthor: (uid: string) => void;
   onBookmarkChanged: (postId: string, saved: boolean) => void;
@@ -43,9 +59,11 @@ interface ProfileViewProps {
 export function ProfileView({
   profile,
   currentUser,
+  profiles,
   posts,
   bookmarkedIds,
   followingIds,
+  friendRequests,
   isOperator = false,
   onSelectAuthor,
   onBookmarkChanged,
@@ -55,17 +73,25 @@ export function ProfileView({
   const isOwnProfile = profile.uid === currentUser.uid;
   const isFollowing = followingIds.has(profile.uid);
 
-  const [tab, setTab] = useState<'posts' | 'saved'>('posts');
+  const [tab, setTab] = useState<'posts' | 'friends' | 'saved'>('posts');
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [handle, setHandle] = useState(profile.handle);
   const [bio, setBio] = useState(profile.bio);
   const [location, setLocation] = useState(profile.location);
   const [work, setWork] = useState(profile.work);
+  const [avatarUrl, setAvatarUrl] = useState(profile.avatarUrl);
   const [coverUrl, setCoverUrl] = useState(profile.coverUrl);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
-  const [coverError, setCoverError] = useState(false);
+  const [friendBusy, setFriendBusy] = useState(false);
+
+  const quickAvatarInputRef = useRef<HTMLInputElement>(null);
+  const modalAvatarInputRef = useRef<HTMLInputElement>(null);
+  const modalCoverInputRef = useRef<HTMLInputElement>(null);
 
   const userPosts = useMemo(
     () => posts.filter((p) => p.authorId === profile.uid),
@@ -77,14 +103,98 @@ export function ProfileView({
     [posts, bookmarkedIds]
   );
 
+  const myFriends = useMemo(() => {
+    if (!isOwnProfile) return [];
+    const ids = new Set<string>();
+    friendRequests.forEach((r) => {
+      if (r.status === 'accepted') {
+        ids.add(r.fromId === currentUser.uid ? r.toId : r.fromId);
+      }
+    });
+    return profiles.filter((p) => ids.has(p.uid));
+  }, [isOwnProfile, friendRequests, currentUser.uid, profiles]);
+
+  const { relation: friendRelation, record: friendRecord } = useMemo(
+    () => getFriendRelation(currentUser.uid, profile.uid, friendRequests),
+    [currentUser.uid, profile.uid, friendRequests]
+  );
+
   const openEditModal = () => {
     setDisplayName(profile.displayName);
     setHandle(profile.handle);
     setBio(profile.bio);
     setLocation(profile.location);
     setWork(profile.work);
+    setAvatarUrl(profile.avatarUrl);
     setCoverUrl(profile.coverUrl);
+    setUploadError('');
     setEditing(true);
+  };
+
+  const handleQuickAvatarUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || uploadingAvatar) return;
+
+    setUploadError('');
+    setUploadingAvatar(true);
+    try {
+      const mediaRef = await uploadImageToMedia(file, currentUser.uid, 'avatar');
+      await updateDoc(doc(db, 'publicProfiles', currentUser.uid), {
+        avatarUrl: mediaRef.slice(0, 500),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      setUploadError(
+        error instanceof Error ? error.message : 'Không thể cập nhật ảnh đại diện.'
+      );
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleModalAvatarUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || uploadingAvatar) return;
+
+    setUploadError('');
+    setUploadingAvatar(true);
+    try {
+      const mediaRef = await uploadImageToMedia(file, currentUser.uid, 'avatar');
+      setAvatarUrl(mediaRef);
+    } catch (error) {
+      setUploadError(
+        error instanceof Error ? error.message : 'Không thể tải ảnh đại diện.'
+      );
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleModalCoverUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || uploadingCover) return;
+
+    setUploadError('');
+    setUploadingCover(true);
+    try {
+      const mediaRef = await uploadImageToMedia(file, currentUser.uid, 'cover');
+      setCoverUrl(mediaRef);
+    } catch (error) {
+      setUploadError(
+        error instanceof Error ? error.message : 'Không thể tải ảnh bìa.'
+      );
+    } finally {
+      setUploadingCover(false);
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -98,7 +208,7 @@ export function ProfileView({
     if (cleanHandle.length < 2) {
       cleanHandle = profile.handle;
     }
-    if (!cleanName || saving) return;
+    if (!cleanName || saving || uploadingAvatar || uploadingCover) return;
 
     setSaving(true);
     try {
@@ -108,7 +218,7 @@ export function ProfileView({
         bio: bio.trim().slice(0, 300),
         location: location.trim().slice(0, 80),
         work: work.trim().slice(0, 100),
-        avatarUrl: currentUser.avatarUrl.slice(0, 500),
+        avatarUrl: avatarUrl.trim().slice(0, 500),
         coverUrl: (coverUrl.trim() || DEFAULT_COVER_IMAGE).slice(0, 500),
         updatedAt: serverTimestamp(),
       });
@@ -203,6 +313,22 @@ export function ProfileView({
     }
   };
 
+  const handleFriendButton = async () => {
+    if (isOwnProfile || friendBusy) return;
+    setFriendBusy(true);
+    try {
+      if (friendRelation === 'none') {
+        await sendFriendRequest(currentUser, profile);
+      } else if (friendRelation === 'incoming' && friendRecord) {
+        await acceptFriendRequest(currentUser, friendRecord);
+      } else if (friendRecord) {
+        await cancelOrRemoveFriend(friendRecord.id);
+      }
+    } finally {
+      setFriendBusy(false);
+    }
+  };
+
   const displayedPosts = tab === 'saved' && isOwnProfile ? savedPosts : userPosts;
 
   return (
@@ -210,29 +336,49 @@ export function ProfileView({
       {/* Cover & Identity Card */}
       <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
         <div className="h-44 sm:h-56 bg-slate-200 relative">
-          {!coverError ? (
-            <img
-              src={profile.coverUrl || DEFAULT_COVER_IMAGE}
-              alt={`Ảnh bìa của ${profile.displayName}`}
-              referrerPolicy="no-referrer"
-              onError={() => setCoverError(true)}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-r from-sky-700 to-blue-900" />
-          )}
+          <ResolvedImage
+            src={profile.coverUrl || DEFAULT_COVER_IMAGE}
+            alt={`Ảnh bìa của ${profile.displayName}`}
+            className="w-full h-full object-cover"
+            fallback={
+              <div className="w-full h-full bg-gradient-to-r from-sky-700 to-blue-900" />
+            }
+          />
         </div>
 
         <div className="px-5 sm:px-7 pb-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-10 relative z-10">
-            <Avatar
-              src={profile.avatarUrl}
-              name={profile.displayName}
-              size="xl"
-              className="ring-4 ring-white"
-            />
+            <div className="relative w-fit">
+              <Avatar
+                src={profile.avatarUrl}
+                name={profile.displayName}
+                size="xl"
+                className="ring-4 ring-white"
+              />
+              {isOwnProfile && (
+                <>
+                  <input
+                    ref={quickAvatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleQuickAvatarUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => quickAvatarInputRef.current?.click()}
+                    aria-label="Tải ảnh đại diện từ máy"
+                    title="Đổi ảnh đại diện từ máy"
+                    className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#0066D6] hover:bg-[#0055B8] text-white border-2 border-white flex items-center justify-center shadow-sm cursor-pointer disabled:opacity-60"
+                  >
+                    <Camera className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {isOwnProfile ? (
                 <button
                   type="button"
@@ -246,12 +392,47 @@ export function ProfileView({
                 <>
                   <button
                     type="button"
+                    disabled={friendBusy}
+                    onClick={handleFriendButton}
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${
+                      friendRelation === 'friends'
+                        ? 'bg-emerald-50 text-emerald-700 hover:bg-rose-50 hover:text-rose-700'
+                        : friendRelation === 'outgoing'
+                          ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          : 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
+                    }`}
+                  >
+                    {friendRelation === 'friends' ? (
+                      <>
+                        <UserCheck className="w-4 h-4" aria-hidden="true" />
+                        <span>Bạn bè</span>
+                      </>
+                    ) : friendRelation === 'incoming' ? (
+                      <>
+                        <Check className="w-4 h-4" aria-hidden="true" />
+                        <span>Chấp nhận kết bạn</span>
+                      </>
+                    ) : friendRelation === 'outgoing' ? (
+                      <>
+                        <Clock className="w-4 h-4" aria-hidden="true" />
+                        <span>Đã gửi lời mời</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-4 h-4" aria-hidden="true" />
+                        <span>Kết bạn</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     disabled={followBusy}
                     onClick={handleToggleFollow}
-                    className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${
+                    className={`min-h-[44px] px-4 py-2 rounded-xl border text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${
                       isFollowing
-                        ? 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-                        : 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
+                        ? 'border-slate-200 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                     }`}
                   >
                     {isFollowing ? (
@@ -298,6 +479,10 @@ export function ProfileView({
             </div>
           </div>
 
+          {uploadError && !editing && (
+            <p className="mt-3 text-xs text-rose-600 font-medium">{uploadError}</p>
+          )}
+
           <div className="mt-4 space-y-2.5">
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-900">
@@ -334,6 +519,14 @@ export function ProfileView({
                 </strong>{' '}
                 bài viết
               </span>
+              {isOwnProfile && (
+                <span className="tabular-nums text-slate-600">
+                  <strong className="text-slate-900 font-bold">
+                    {myFriends.length}
+                  </strong>{' '}
+                  bạn bè
+                </span>
+              )}
               <span className="tabular-nums text-slate-600">
                 <strong className="text-slate-900 font-bold">
                   {profile.followersCount}
@@ -353,7 +546,7 @@ export function ProfileView({
 
       {/* Tabs */}
       {isOwnProfile && (
-        <div className="flex items-center gap-1 p-1 bg-white rounded-xl border border-slate-200/80 w-fit">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-white rounded-xl border border-slate-200/80 w-fit">
           <button
             type="button"
             onClick={() => setTab('posts')}
@@ -364,6 +557,17 @@ export function ProfileView({
             }`}
           >
             Bài viết ({userPosts.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('friends')}
+            className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+              tab === 'friends'
+                ? 'bg-[#0066D6] text-white'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Bạn bè ({myFriends.length})
           </button>
           <button
             type="button"
@@ -379,8 +583,54 @@ export function ProfileView({
         </div>
       )}
 
-      {/* Post List */}
-      {displayedPosts.length === 0 ? (
+      {/* Friends Grid or Posts List */}
+      {tab === 'friends' && isOwnProfile ? (
+        myFriends.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-2">
+            <Users className="w-8 h-8 text-slate-300 mx-auto" aria-hidden="true" />
+            <p className="text-sm text-slate-600">
+              Bạn chưa kết bạn với ai. Hãy qua mục Khám phá để gửi lời mời kết bạn!
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {myFriends.map((friend) => (
+              <div
+                key={friend.uid}
+                className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectAuthor(friend.uid)}
+                  className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+                >
+                  <Avatar
+                    src={friend.avatarUrl}
+                    name={friend.displayName}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-slate-900 truncate">
+                      {friend.displayName}
+                    </div>
+                    <div className="text-xs text-slate-500 truncate">
+                      @{friend.handle}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartChat(friend)}
+                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Nhắn tin</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        )
+      ) : displayedPosts.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-sm text-slate-600">
           {tab === 'saved'
             ? 'Bạn chưa lưu bài viết nào.'
@@ -393,6 +643,7 @@ export function ProfileView({
               key={post.id}
               post={post}
               currentUser={currentUser}
+              profiles={profiles}
               isBookmarked={bookmarkedIds.has(post.id)}
               isOperator={isOperator}
               onSelectAuthor={onSelectAuthor}
@@ -425,7 +676,83 @@ export function ProfileView({
               </button>
             </div>
 
-            <form onSubmit={handleSaveProfile} className="space-y-3.5">
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              {/* Avatar Upload Block */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <Avatar
+                    src={avatarUrl}
+                    name={displayName || profile.displayName}
+                    size="lg"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800">
+                      Ảnh đại diện
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      Tải trực tiếp ảnh từ thiết bị của bạn
+                    </div>
+                  </div>
+                </div>
+                <input
+                  ref={modalAvatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleModalAvatarUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingAvatar}
+                  onClick={() => modalAvatarInputRef.current?.click()}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#0066D6]" aria-hidden="true" />
+                  <span>{uploadingAvatar ? 'Đang tải...' : 'Tải ảnh lên'}</span>
+                </button>
+              </div>
+
+              {/* Cover Upload Block */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">
+                      Ảnh bìa trang cá nhân
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      Chọn ảnh ngang từ máy của bạn
+                    </div>
+                  </div>
+                  <input
+                    ref={modalCoverInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleModalCoverUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingCover}
+                    onClick={() => modalCoverInputRef.current?.click()}
+                    className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#0066D6]" aria-hidden="true" />
+                    <span>{uploadingCover ? 'Đang tải...' : 'Đổi ảnh bìa'}</span>
+                  </button>
+                </div>
+                <div className="h-24 rounded-lg overflow-hidden border border-slate-200 bg-slate-200">
+                  <ResolvedImage
+                    src={coverUrl || DEFAULT_COVER_IMAGE}
+                    alt="Xem trước ảnh bìa"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              </div>
+
+              {uploadError && (
+                <p className="text-xs text-rose-600 font-medium">{uploadError}</p>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Tên hiển thị
@@ -497,19 +824,6 @@ export function ProfileView({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Đường dẫn ảnh bìa
-                </label>
-                <input
-                  type="text"
-                  value={coverUrl}
-                  onChange={(e) => setCoverUrl(e.target.value.slice(0, 500))}
-                  maxLength={500}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
-                />
-              </div>
-
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -520,7 +834,12 @@ export function ProfileView({
                 </button>
                 <button
                   type="submit"
-                  disabled={!displayName.trim() || saving}
+                  disabled={
+                    !displayName.trim() ||
+                    saving ||
+                    uploadingAvatar ||
+                    uploadingCover
+                  }
                   className="min-h-[44px] px-5 rounded-xl bg-[#0066D6] text-white text-sm font-semibold hover:bg-[#0055B8] disabled:opacity-45 cursor-pointer"
                 >
                   {saving ? 'Đang lưu...' : 'Lưu hồ sơ'}

@@ -122,6 +122,10 @@ export interface PostComment {
   authorName: string;
   authorAvatar: string;
   text: string;
+  parentCommentId?: string;
+  replyToUserId?: string;
+  replyToName?: string;
+  mentions?: string[];
   createdAt?: Timestamp;
 }
 
@@ -131,21 +135,47 @@ export interface Story {
   authorName: string;
   authorAvatar: string;
   text: string;
+  imageUrl?: string;
   theme: StoryTheme;
   visibility: 'public';
   createdAt?: Timestamp;
 }
+
+export type NotificationType =
+  | 'like'
+  | 'comment'
+  | 'reply'
+  | 'mention'
+  | 'follow'
+  | 'friend_request'
+  | 'friend_accept';
 
 export interface NotificationItem {
   id: string;
   actorId: string;
   actorName: string;
   actorAvatar: string;
-  type: 'like' | 'comment' | 'follow';
+  type: NotificationType;
   postId: string;
   preview: string;
   read: boolean;
   createdAt?: Timestamp;
+}
+
+export type FriendRequestStatus = 'pending' | 'accepted';
+
+export interface FriendRequest {
+  id: string;
+  participants: string[];
+  fromId: string;
+  fromName: string;
+  fromAvatar: string;
+  toId: string;
+  toName: string;
+  toAvatar: string;
+  status: FriendRequestStatus;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export interface Conversation {

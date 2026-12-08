@@ -89,7 +89,7 @@
         "actorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "actorAvatar": { "type": "string", "maxLength": 500 },
-        "type": { "type": "string", "enum": ["like", "comment", "follow"] },
+        "type": { "type": "string", "enum": ["like", "comment", "reply", "mention", "follow", "friend_request", "friend_accept"] },
         "postId": { "type": "string", "maxLength": 128 },
         "preview": { "type": "string", "maxLength": 140 },
         "read": { "type": "boolean" },
@@ -149,31 +149,36 @@
     },
     "PostComment": {
       "title": "PostComment",
-      "description": "Comment on a post.",
+      "description": "Comment or threaded reply with optional user mentions on a post.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "authorAvatar": { "type": "string", "maxLength": 500 },
         "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "replyToUserId": { "type": "string", "maxLength": 128 },
+        "replyToName": { "type": "string", "maxLength": 80 },
+        "mentions": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["authorId", "authorName", "authorAvatar", "text", "createdAt"]
+      "required": ["authorId", "authorName", "authorAvatar", "text", "parentCommentId", "replyToUserId", "replyToName", "mentions", "createdAt"]
     },
     "Story": {
       "title": "Story",
-      "description": "Short ephemeral text card story.",
+      "description": "Short ephemeral photo or text card story.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "authorAvatar": { "type": "string", "maxLength": 500 },
-        "text": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "text": { "type": "string", "maxLength": 280 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
         "theme": { "type": "string", "enum": ["ocean", "sunset", "forest", "plum", "slate"] },
         "visibility": { "type": "string", "enum": ["public"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["authorId", "authorName", "authorAvatar", "text", "theme", "visibility", "createdAt"]
+      "required": ["authorId", "authorName", "authorAvatar", "text", "imageUrl", "theme", "visibility", "createdAt"]
     },
     "Conversation": {
       "title": "Conversation",
@@ -307,6 +312,47 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderId", "candidate", "sdpMid", "sdpMLineIndex", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Immutable compressed image payload uploaded by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["avatar", "cover", "story", "post"] },
+        "dataUrl": { "type": "string", "minLength": 10, "maxLength": 260000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "kind", "dataUrl", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Mutual friendship and pending request record keyed by sorted UID pair.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "fromId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fromAvatar": { "type": "string", "maxLength": 500 },
+        "toId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "toAvatar": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participants",
+        "fromId",
+        "fromName",
+        "fromAvatar",
+        "toId",
+        "toName",
+        "toAvatar",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -377,6 +423,14 @@
     "/calls/{callId}/calleeCandidates/{candId}": {
       "schema": { "$ref": "#/entities/IceCandidateRecord" },
       "description": "ICE candidates from callee"
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Uploaded compressed image assets"
+    },
+    "/friendRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend requests and accepted friendships"
     }
   }
 }

@@ -1,6 +1,15 @@
 import React from 'react';
 import { doc, updateDoc, writeBatch } from 'firebase/firestore';
-import { Bell, CheckCheck, Heart, MessageCircle, UserPlus } from 'lucide-react';
+import {
+  AtSign,
+  Bell,
+  CheckCheck,
+  CornerDownRight,
+  Heart,
+  MessageCircle,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { formatTimeAgo, NotificationItem } from '../types/social';
 import { Avatar } from './Avatar';
@@ -9,6 +18,7 @@ interface NotificationsViewProps {
   uid: string;
   notifications: NotificationItem[];
   onNavigateProfile: (actorId: string) => void;
+  onNavigateExplore: () => void;
   onNavigateFeed: () => void;
 }
 
@@ -16,6 +26,7 @@ export function NotificationsView({
   uid,
   notifications,
   onNavigateProfile,
+  onNavigateExplore,
   onNavigateFeed,
 }: NotificationsViewProps) {
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -35,7 +46,9 @@ export function NotificationsView({
       }
     }
 
-    if (notif.type === 'follow') {
+    if (notif.type === 'friend_request') {
+      onNavigateExplore();
+    } else if (notif.type === 'follow' || notif.type === 'friend_accept') {
       onNavigateProfile(notif.actorId);
     } else {
       onNavigateFeed();
@@ -63,9 +76,22 @@ export function NotificationsView({
   };
 
   const renderActionLabel = (n: NotificationItem) => {
-    if (n.type === 'like') return 'đã bày tỏ cảm xúc với bài viết của bạn';
-    if (n.type === 'comment') return 'đã bình luận về bài viết của bạn';
-    return 'đã bắt đầu theo dõi bạn';
+    switch (n.type) {
+      case 'like':
+        return 'đã bày tỏ cảm xúc với bài viết của bạn';
+      case 'comment':
+        return 'đã bình luận về bài viết của bạn';
+      case 'reply':
+        return 'đã trả lời bình luận của bạn';
+      case 'mention':
+        return 'đã nhắc đến bạn trong một nội dung';
+      case 'friend_request':
+        return 'đã gửi cho bạn lời mời kết bạn';
+      case 'friend_accept':
+        return 'đã chấp nhận lời mời kết bạn';
+      default:
+        return 'đã bắt đầu theo dõi bạn';
+    }
   };
 
   const renderIcon = (type: NotificationItem['type']) => {
@@ -75,6 +101,19 @@ export function NotificationsView({
     if (type === 'comment') {
       return (
         <MessageCircle className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+      );
+    }
+    if (type === 'reply') {
+      return (
+        <CornerDownRight className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+      );
+    }
+    if (type === 'mention') {
+      return <AtSign className="w-4 h-4 text-indigo-600" aria-hidden="true" />;
+    }
+    if (type === 'friend_accept') {
+      return (
+        <UserCheck className="w-4 h-4 text-emerald-600" aria-hidden="true" />
       );
     }
     return <UserPlus className="w-4 h-4 text-emerald-600" aria-hidden="true" />;

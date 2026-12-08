@@ -118,7 +118,7 @@ service cloud.firestore {
         && data.actorName.size() <= 80
         && data.actorAvatar is string
         && data.actorAvatar.size() <= 500
-        && data.type in ['like', 'comment', 'follow']
+        && data.type in ['like', 'comment', 'reply', 'mention', 'follow', 'friend_request', 'friend_accept']
         && data.postId is string
         && data.postId.size() <= 128
         && data.preview is string
@@ -178,6 +178,15 @@ service cloud.firestore {
         && data.text is string
         && data.text.size() >= 1
         && data.text.size() <= 600
+        && data.parentCommentId is string
+        && data.parentCommentId.size() <= 128
+        && data.replyToUserId is string
+        && data.replyToUserId.size() <= 128
+        && data.replyToName is string
+        && data.replyToName.size() <= 80
+        && data.mentions is list
+        && data.mentions.size() <= 10
+        && (data.mentions.size() == 0 || data.mentions[0] is string)
         && data.createdAt is timestamp;
     }
 
@@ -191,11 +200,47 @@ service cloud.firestore {
         && data.authorAvatar is string
         && data.authorAvatar.size() <= 500
         && data.text is string
-        && data.text.size() >= 1
         && data.text.size() <= 280
+        && data.imageUrl is string
+        && data.imageUrl.size() <= 500
+        && (data.text.size() >= 1 || data.imageUrl.size() >= 1)
         && data.theme in ['ocean', 'sunset', 'forest', 'plum', 'slate']
         && data.visibility == 'public'
         && data.createdAt is timestamp;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.kind in ['avatar', 'cover', 'story', 'post']
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 20
+        && data.dataUrl.size() <= 260000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data) {
+      return data.participants is list
+        && data.participants.size() == 2
+        && data.participants[0] is string
+        && data.participants[1] is string
+        && isValidId(data.fromId)
+        && data.fromName is string
+        && data.fromName.size() >= 1
+        && data.fromName.size() <= 80
+        && data.fromAvatar is string
+        && data.fromAvatar.size() <= 500
+        && isValidId(data.toId)
+        && data.toName is string
+        && data.toName.size() >= 1
+        && data.toName.size() <= 80
+        && data.toAvatar is string
+        && data.toAvatar.size() <= 500
+        && data.status in ['pending', 'accepted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidConversation(data) {
@@ -316,6 +361,65 @@ service cloud.firestore {
     }
 
     // ===== COLLECTION RULES =====
+
+    // Uploaded compressed media assets (immutable, single-read cached by clients)
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(mediaId)
+        && isVerified()
+        && incoming().keys().hasAll(['ownerId', 'kind', 'dataUrl', 'createdAt'])
+        && incoming().keys().hasOnly(['ownerId', 'kind', 'dataUrl', 'createdAt'])
+        && isValidMediaAsset(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(mediaId)
+        && isVerified()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Mutual friend requests & friendships
+    match /friendRequests/{reqId} {
+      allow get: if isValidId(reqId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow list: if isSignedIn() && request.auth.uid in existing().participants;
+      allow create: if isValidId(reqId)
+        && isVerified()
+        && incoming().keys().hasAll([
+          'participants', 'fromId', 'fromName', 'fromAvatar',
+          'toId', 'toName', 'toAvatar', 'status', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'participants', 'fromId', 'fromName', 'fromAvatar',
+          'toId', 'toName', 'toAvatar', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidFriendRequest(incoming())
+        && incoming().fromId == request.auth.uid
+        && incoming().fromId != incoming().toId
+        && request.auth.uid in incoming().participants
+        && incoming().toId in incoming().participants
+        && incoming().status == 'pending'
+        && reqId == (incoming().fromId < incoming().toId
+          ? incoming().fromId + '__' + incoming().toId
+          : incoming().toId + '__' + incoming().fromId)
+        && exists(/databases/$(database)/documents/publicProfiles/$(incoming().toId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reqId)
+        && isVerified()
+        && request.auth.uid == existing().toId
+        && existing().status == 'pending'
+        && isValidFriendRequest(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status == 'accepted'
+        && incoming().participants == existing().participants
+        && incoming().fromId == existing().fromId
+        && incoming().toId == existing().toId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(reqId)
+        && isVerified()
+        && request.auth.uid in existing().participants;
+    }
 
     // App operators & moderators
     match /admins/{adminId} {
@@ -614,7 +718,7 @@ service cloud.firestore {
           && isVerified();
       }
 
-      // Comments subcollection
+      // Comments subcollection (with threaded reply & @mention support)
       match /comments/{commentId} {
         allow get: if isValidId(postId)
           && isValidId(commentId)
@@ -629,8 +733,14 @@ service cloud.firestore {
         allow create: if isValidId(postId)
           && isValidId(commentId)
           && isVerified()
-          && incoming().keys().hasAll(['authorId', 'authorName', 'authorAvatar', 'text', 'createdAt'])
-          && incoming().keys().hasOnly(['authorId', 'authorName', 'authorAvatar', 'text', 'createdAt'])
+          && incoming().keys().hasAll([
+            'authorId', 'authorName', 'authorAvatar', 'text',
+            'parentCommentId', 'replyToUserId', 'replyToName', 'mentions', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'authorId', 'authorName', 'authorAvatar', 'text',
+            'parentCommentId', 'replyToUserId', 'replyToName', 'mentions', 'createdAt'
+          ])
           && isValidComment(incoming())
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/posts/$(postId));
@@ -644,14 +754,14 @@ service cloud.firestore {
       }
     }
 
-    // Stories
+    // Stories (supports text + optional imageUrl)
     match /stories/{storyId} {
       allow get: if isValidId(storyId) && isSignedIn() && existing().visibility == 'public';
       allow list: if isSignedIn() && existing().visibility == 'public';
       allow create: if isValidId(storyId)
         && isVerified()
-        && incoming().keys().hasAll(['authorId', 'authorName', 'authorAvatar', 'text', 'theme', 'visibility', 'createdAt'])
-        && incoming().keys().hasOnly(['authorId', 'authorName', 'authorAvatar', 'text', 'theme', 'visibility', 'createdAt'])
+        && incoming().keys().hasAll(['authorId', 'authorName', 'authorAvatar', 'text', 'imageUrl', 'theme', 'visibility', 'createdAt'])
+        && incoming().keys().hasOnly(['authorId', 'authorName', 'authorAvatar', 'text', 'imageUrl', 'theme', 'visibility', 'createdAt'])
         && isValidStory(incoming())
         && incoming().createdAt == request.time;
       allow update: if false;
