@@ -594,14 +594,35 @@ function SocialAppContent() {
     const unsub = onSnapshot(
       q,
       (snap) => {
-        const ringing = snap.docs
+        const docs = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<CallSession, 'id'>) }))
-          .find((c) => c.calleeId === uid && c.status === 'ringing');
+          .sort((a, b) => {
+            const ta = a.createdAt?.toMillis?.() ?? Date.now();
+            const tb = b.createdAt?.toMillis?.() ?? Date.now();
+            return tb - ta;
+          });
+
         setIncomingCall((prev) => {
           if (outgoingCall) return null;
-          if (ringing) return ringing;
-          if (prev && prev.status === 'ringing') return null;
-          return prev;
+          if (prev) {
+            const updatedPrev = docs.find((c) => c.id === prev.id);
+            if (
+              !updatedPrev ||
+              updatedPrev.status === 'ended' ||
+              updatedPrev.status === 'declined'
+            ) {
+              return null;
+            }
+            return updatedPrev;
+          }
+          const now = Date.now();
+          const ringing = docs.find(
+            (c) =>
+              c.calleeId === uid &&
+              c.status === 'ringing' &&
+              (!c.createdAt || now - c.createdAt.toMillis() < 120_000)
+          );
+          return ringing || null;
         });
       },
       (error) => {
@@ -1308,6 +1329,11 @@ function SocialAppContent() {
 
       {(outgoingCall || incomingCall) && (
         <CallOverlay
+          key={
+            outgoingCall
+              ? `out_${outgoingCall.target.uid}_${outgoingCall.mode}`
+              : `in_${incomingCall?.id}`
+          }
           currentUser={currentUserProfile}
           outgoingTarget={outgoingCall}
           incomingCall={outgoingCall ? null : incomingCall}
