@@ -1,4 +1,7 @@
 import type { Timestamp } from 'firebase/firestore';
+import coverSaigonImg from '../assets/images/profile_cover_saigon_1796720743046.jpg';
+import postCoffeeImg from '../assets/images/post_coffee_morning_1796720743956.jpg';
+import postWorkspaceImg from '../assets/images/post_workspace_desk_1796720744300.jpg';
 
 export type PostTopic =
   | 'Cuộc sống'
@@ -56,21 +59,20 @@ export const STORY_THEMES: {
   { id: 'slate', label: 'Than chì', bgClass: 'from-slate-700 to-slate-900' },
 ];
 
-export const DEFAULT_COVER_IMAGE =
-  '/src/assets/images/profile_cover_saigon_1796720743046.jpg';
+export const DEFAULT_COVER_IMAGE = coverSaigonImg;
 
 export const CURATED_GALLERY = [
   {
     label: 'Cà phê sáng Sài Gòn',
-    url: '/src/assets/images/post_coffee_morning_1796720743956.jpg',
+    url: postCoffeeImg,
   },
   {
     label: 'Góc làm việc lập trình',
-    url: '/src/assets/images/post_workspace_desk_1796720744300.jpg',
+    url: postWorkspaceImg,
   },
   {
     label: 'Hoàng hôn sông Sài Gòn',
-    url: '/src/assets/images/profile_cover_saigon_1796720743046.jpg',
+    url: coverSaigonImg,
   },
 ];
 
