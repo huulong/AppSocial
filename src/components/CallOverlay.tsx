@@ -16,7 +16,6 @@ import {
   Phone,
   PhoneIncoming,
   PhoneOff,
-  RefreshCw,
   Video,
   VideoOff,
   Volume2,
@@ -39,9 +38,23 @@ const RTC_CONFIG: RTCConfiguration = {
         'stun:stun.l.google.com:19302',
         'stun:stun1.l.google.com:19302',
         'stun:stun2.l.google.com:19302',
-        'stun:stun3.l.google.com:19302',
-        'stun:stun4.l.google.com:19302',
+        'stun:stun.cloudflare.com:3478',
       ],
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
     },
   ],
   iceCandidatePoolSize: 6,
@@ -78,6 +91,7 @@ export function CallOverlay({
   );
   const [mediaConnected, setMediaConnected] = useState(false);
   const [iceFailed, setIceFailed] = useState(false);
+  const [iceSlow, setIceSlow] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [durationSec, setDurationSec] = useState(0);
   const [mediaError, setMediaError] = useState('');
@@ -102,6 +116,7 @@ export function CallOverlay({
   const remoteDescSetRef = useRef<boolean>(false);
   const acceptingRef = useRef<boolean>(false);
   const playedConnectedToneRef = useRef<boolean>(false);
+  const unmountedRef = useRef<boolean>(false);
 
   const mode: CallMode =
     outgoingTarget?.mode || incomingCall?.mode || 'audio';
@@ -152,8 +167,10 @@ export function CallOverlay({
   };
 
   useEffect(() => {
+    unmountedRef.current = false;
     unlockAudio();
     return () => {
+      unmountedRef.current = true;
       cleanupMediaAndRtc();
     };
   }, []);
@@ -176,6 +193,18 @@ export function CallOverlay({
       playCallConnectedTone();
     }
   }, [phase]);
+
+  // Warn if ICE negotiation takes unusually long (> 12s)
+  useEffect(() => {
+    if (phase !== 'connected' || mediaConnected) {
+      setIceSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIceSlow(true);
+    }, 12000);
+    return () => window.clearTimeout(timer);
+  }, [phase, mediaConnected]);
 
   // Bind local and remote MediaStreams once the active call UI mounts
   useEffect(() => {
@@ -281,6 +310,60 @@ export function CallOverlay({
     }
   };
 
+  const flushPendingCandidates = async (pc: RTCPeerConnection) => {
+    const queued = pendingCandidatesRef.current;
+    pendingCandidatesRef.current = [];
+    for (const candidateInit of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(candidateInit));
+      } catch {
+        // Ignore stale candidate
+      }
+    }
+  };
+
+  const subscribePeerCandidates = (
+    activeCallId: string,
+    role: 'caller' | 'callee',
+    pc: RTCPeerConnection
+  ) => {
+    unsubCandRef.current?.();
+    const peerCandSubcollection =
+      role === 'caller' ? 'calleeCandidates' : 'callerCandidates';
+    const candQuery = query(
+      collection(db, 'calls', activeCallId, peerCandSubcollection),
+      limit(100)
+    );
+    unsubCandRef.current = onSnapshot(
+      candQuery,
+      (snap) => {
+        snap.docChanges().forEach((change) => {
+          if (change.type !== 'added') return;
+          if (addedCandidateIdsRef.current.has(change.doc.id)) return;
+          addedCandidateIdsRef.current.add(change.doc.id);
+          const data = change.doc.data();
+          if (data.candidate) {
+            const candidateInit: RTCIceCandidateInit = {
+              candidate: data.candidate,
+              sdpMid: data.sdpMid,
+              sdpMLineIndex: data.sdpMLineIndex,
+            };
+            if (pc.remoteDescription && remoteDescSetRef.current) {
+              void pc.addIceCandidate(new RTCIceCandidate(candidateInit)).catch(
+                () => {}
+              );
+            } else {
+              pendingCandidatesRef.current.push(candidateInit);
+            }
+          }
+        });
+      },
+      (error) => {
+        console.warn('ICE candidate listener error:', error);
+      }
+    );
+  };
+
   const setupPeerConnection = (
     activeCallId: string,
     role: 'caller' | 'callee',
@@ -317,6 +400,9 @@ export function CallOverlay({
         !remoteStream.getTracks().some((t) => t.id === event.track.id)
       ) {
         remoteStream.addTrack(event.track);
+        event.track.onunmute = () => {
+          attachAndPlayRemoteMedia();
+        };
       }
       event.streams[0]?.getTracks().forEach((track) => {
         if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
@@ -336,11 +422,12 @@ export function CallOverlay({
       ) {
         setMediaConnected(true);
         setIceFailed(false);
+        setIceSlow(false);
         setStatusLabel('Đã kết nối');
         attachAndPlayRemoteMedia();
       } else if (ice === 'failed' || conn === 'failed') {
         setIceFailed(true);
-        setStatusLabel('Kết nối âm thanh bị gián đoạn');
+        setStatusLabel('Không thể thiết lập kết nối âm thanh');
       } else if (ice === 'disconnected') {
         setStatusLabel('Đang khôi phục kết nối...');
       }
@@ -366,48 +453,7 @@ export function CallOverlay({
       void writeIceCandidateRecord(activeCallId, candSubcollection, payload);
     };
 
-    const peerCandSubcollection =
-      role === 'caller' ? 'calleeCandidates' : 'callerCandidates';
-    const candQuery = query(
-      collection(db, 'calls', activeCallId, peerCandSubcollection),
-      limit(100)
-    );
-    unsubCandRef.current = onSnapshot(candQuery, (snap) => {
-      snap.docChanges().forEach((change) => {
-        if (change.type !== 'added') return;
-        if (addedCandidateIdsRef.current.has(change.doc.id)) return;
-        addedCandidateIdsRef.current.add(change.doc.id);
-        const data = change.doc.data();
-        if (data.candidate) {
-          const candidateInit: RTCIceCandidateInit = {
-            candidate: data.candidate,
-            sdpMid: data.sdpMid,
-            sdpMLineIndex: data.sdpMLineIndex,
-          };
-          if (pc.remoteDescription && remoteDescSetRef.current) {
-            void pc.addIceCandidate(new RTCIceCandidate(candidateInit)).catch(
-              () => {}
-            );
-          } else {
-            pendingCandidatesRef.current.push(candidateInit);
-          }
-        }
-      });
-    });
-
     return pc;
-  };
-
-  const flushPendingCandidates = async (pc: RTCPeerConnection) => {
-    const queued = pendingCandidatesRef.current;
-    pendingCandidatesRef.current = [];
-    for (const candidateInit of queued) {
-      try {
-        await pc.addIceCandidate(new RTCIceCandidate(candidateInit));
-      } catch {
-        // Ignore stale candidate
-      }
-    }
   };
 
   // Start outgoing call automatically when outgoingTarget is provided
@@ -416,10 +462,17 @@ export function CallOverlay({
     let cancelled = false;
     callDocCreatedRef.current = false;
     remoteDescSetRef.current = false;
+    addedCandidateIdsRef.current.clear();
+    pendingCandidatesRef.current = [];
+    queuedOutgoingCandidatesRef.current = [];
+    setMediaConnected(false);
+    setIceFailed(false);
+    setIceSlow(false);
+    setDurationSec(0);
 
     const startCall = async () => {
       const stream = await acquireLocalMedia(outgoingTarget.mode);
-      if (cancelled) {
+      if (cancelled || unmountedRef.current) {
         stream?.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -457,13 +510,15 @@ export function CallOverlay({
           updatedAt: serverTimestamp(),
         });
         callDocCreatedRef.current = true;
+        // Start listening to calleeCandidates ONLY AFTER calls/{newCallId} exists in Firestore
+        subscribePeerCandidates(newCallId, 'caller', pc);
         await flushQueuedOutgoingCandidates(newCallId);
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `calls/${newCallId}`);
         return;
       }
 
-      if (cancelled) return;
+      if (cancelled || unmountedRef.current) return;
       setStatusLabel('Đang đổ chuông · Chờ người nhận bắt máy...');
 
       unsubCallRef.current = onSnapshot(callRef, (snap) => {
@@ -474,14 +529,16 @@ export function CallOverlay({
           data.answerSdp &&
           !remoteDescSetRef.current
         ) {
-          remoteDescSetRef.current = true;
           setPhase('connected');
           setStatusLabel('Người nhận đã bắt máy · Đang kết nối âm thanh...');
           void pc
             .setRemoteDescription(
               new RTCSessionDescription({ type: 'answer', sdp: data.answerSdp })
             )
-            .then(() => flushPendingCandidates(pc))
+            .then(() => {
+              remoteDescSetRef.current = true;
+              return flushPendingCandidates(pc);
+            })
             .catch(() => {
               remoteDescSetRef.current = false;
             });
@@ -531,20 +588,33 @@ export function CallOverlay({
     acceptingRef.current = true;
     unlockAudio();
     callDocCreatedRef.current = true;
+    remoteDescSetRef.current = false;
+    addedCandidateIdsRef.current.clear();
+    pendingCandidatesRef.current = [];
+    setMediaConnected(false);
+    setIceFailed(false);
+    setIceSlow(false);
+    setDurationSec(0);
 
     try {
       const stream = await acquireLocalMedia(incomingCall.mode);
+      if (unmountedRef.current) {
+        stream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
       const pc = setupPeerConnection(
         incomingCall.id,
         'callee',
         incomingCall.mode,
         stream
       );
+      subscribePeerCandidates(incomingCall.id, 'callee', pc);
 
-      remoteDescSetRef.current = true;
       await pc.setRemoteDescription(
         new RTCSessionDescription({ type: 'offer', sdp: incomingCall.offerSdp })
       );
+      remoteDescSetRef.current = true;
       await flushPendingCandidates(pc);
 
       const answer = await pc.createAnswer();
@@ -603,18 +673,6 @@ export function CallOverlay({
   const handleManualPlayAudio = () => {
     unlockAudio();
     attachAndPlayRemoteMedia();
-  };
-
-  const handleRetryIce = () => {
-    const pc = pcRef.current;
-    if (!pc) return;
-    try {
-      pc.restartIce();
-      setIceFailed(false);
-      setStatusLabel('Đang thử kết nối lại âm thanh...');
-    } catch {
-      // Ignore if peer closed
-    }
   };
 
   const toggleMic = () => {
@@ -783,7 +841,7 @@ export function CallOverlay({
           </div>
         )}
 
-        {(mediaError || audioBlocked || iceFailed) && (
+        {(mediaError || audioBlocked || iceFailed || (iceSlow && !mediaConnected)) && (
           <div className="absolute top-4 left-4 right-4 max-w-md mx-auto space-y-2 z-10">
             {mediaError && (
               <div className="rounded-xl bg-amber-950/90 border border-amber-700/70 px-4 py-2.5 text-xs text-amber-200 flex items-center gap-2">
@@ -803,17 +861,11 @@ export function CallOverlay({
               </button>
             )}
 
-            {iceFailed && (
-              <div className="rounded-xl bg-rose-950/90 border border-rose-700/70 px-4 py-2.5 text-xs text-rose-100 flex items-center justify-between gap-2">
-                <span>Mạng đang chặn kết nối trực tiếp.</span>
-                <button
-                  type="button"
-                  onClick={handleRetryIce}
-                  className="shrink-0 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Thử lại</span>
-                </button>
+            {(iceFailed || (iceSlow && !mediaConnected)) && (
+              <div className="rounded-xl bg-rose-950/90 border border-rose-700/70 px-4 py-2.5 text-xs text-rose-100 leading-relaxed">
+                {iceFailed
+                  ? 'Không thể kết nối trực tiếp giữa hai thiết bị. Hãy kết thúc và thử gọi lại.'
+                  : 'Đang kết nối hơi lâu (có thể do 2 mạng khác nhau hoặc tường lửa). Vui lòng đợi thêm vài giây hoặc bấm Kết thúc rồi gọi lại.'}
               </div>
             )}
           </div>
