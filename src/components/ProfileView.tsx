@@ -39,6 +39,7 @@ import {
 import { uploadImageToMedia } from '../utils/mediaUpload';
 import { Avatar } from './Avatar';
 import { PostCard } from './PostCard';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ResolvedImage } from './ResolvedImage';
 
 interface ProfileViewProps {
@@ -334,8 +335,8 @@ export function ProfileView({
   return (
     <div className="space-y-5">
       {/* Cover & Identity Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-        <div className="h-44 sm:h-56 bg-slate-200 relative">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+        <div className="h-44 sm:h-56 bg-slate-200 dark:bg-slate-800 relative">
           <ResolvedImage
             src={profile.coverUrl || DEFAULT_COVER_IMAGE}
             alt={`Ảnh bìa của ${profile.displayName}`}
@@ -353,7 +354,7 @@ export function ProfileView({
                 src={profile.avatarUrl}
                 name={profile.displayName}
                 size="xl"
-                className="ring-4 ring-white"
+                className="ring-4 ring-white dark:ring-slate-900"
               />
               {isOwnProfile && (
                 <>
@@ -370,7 +371,7 @@ export function ProfileView({
                     onClick={() => quickAvatarInputRef.current?.click()}
                     aria-label="Tải ảnh đại diện từ máy"
                     title="Đổi ảnh đại diện từ máy"
-                    className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#0066D6] hover:bg-[#0055B8] text-white border-2 border-white flex items-center justify-center shadow-sm cursor-pointer disabled:opacity-60"
+                    className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#0066D6] hover:bg-[#0055B8] text-white border-2 border-white dark:border-slate-900 flex items-center justify-center shadow-sm cursor-pointer disabled:opacity-60"
                   >
                     <Camera className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -380,14 +381,17 @@ export function ProfileView({
 
             <div className="flex flex-wrap items-center gap-2">
               {isOwnProfile ? (
-                <button
-                  type="button"
-                  onClick={openEditModal}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <Pencil className="w-4 h-4" aria-hidden="true" />
-                  <span>Chỉnh sửa hồ sơ</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={openEditModal}
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Pencil className="w-4 h-4" aria-hidden="true" />
+                    <span>Chỉnh sửa hồ sơ</span>
+                  </button>
+                  <PWAInstallButton compact />
+                </>
               ) : (
                 <>
                   <button
@@ -396,9 +400,9 @@ export function ProfileView({
                     onClick={handleFriendButton}
                     className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${
                       friendRelation === 'friends'
-                        ? 'bg-emerald-50 text-emerald-700 hover:bg-rose-50 hover:text-rose-700'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-400'
                         : friendRelation === 'outgoing'
-                          ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
                           : 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
                     }`}
                   >
@@ -431,8 +435,8 @@ export function ProfileView({
                     onClick={handleToggleFollow}
                     className={`min-h-[44px] px-4 py-2 rounded-xl border text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${
                       isFollowing
-                        ? 'border-slate-200 bg-slate-100 text-slate-800 hover:bg-slate-200'
-                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                        ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700'
                     }`}
                   >
                     {isFollowing ? (
@@ -451,7 +455,7 @@ export function ProfileView({
                   <button
                     type="button"
                     onClick={() => onStartChat(profile)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-2 cursor-pointer"
                   >
                     <MessageSquare className="w-4 h-4" aria-hidden="true" />
                     <span>Nhắn tin</span>
@@ -461,18 +465,18 @@ export function ProfileView({
                     type="button"
                     onClick={() => onStartCall(profile, 'audio')}
                     aria-label="Gọi thoại"
-                    className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Phone className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+                    <Phone className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => onStartCall(profile, 'video')}
                     aria-label="Gọi video"
-                    className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Video className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+                    <Video className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                   </button>
                 </>
               )}
@@ -480,24 +484,28 @@ export function ProfileView({
           </div>
 
           {uploadError && !editing && (
-            <p className="mt-3 text-xs text-rose-600 font-medium">{uploadError}</p>
+            <p className="mt-3 text-xs text-rose-600 dark:text-rose-400 font-medium">
+              {uploadError}
+            </p>
           )}
 
           <div className="mt-4 space-y-2.5">
             <div>
-              <h1 className="font-display text-2xl font-bold text-slate-900">
+              <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
                 {profile.displayName}
               </h1>
-              <p className="text-sm text-slate-500">@{profile.handle}</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                @{profile.handle}
+              </p>
             </div>
 
             {profile.bio && (
-              <p className="text-[15px] text-slate-800 leading-relaxed max-w-2xl">
+              <p className="text-[15px] text-slate-800 dark:text-slate-200 leading-relaxed max-w-2xl">
                 {profile.bio}
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-sm text-slate-600">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
               {profile.work && (
                 <span className="inline-flex items-center gap-1.5">
                   <Briefcase className="w-4 h-4 text-slate-400" aria-hidden="true" />
@@ -512,29 +520,29 @@ export function ProfileView({
               )}
             </div>
 
-            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-6 text-sm">
-              <span className="tabular-nums text-slate-600">
-                <strong className="text-slate-900 font-bold">
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-6 text-sm">
+              <span className="tabular-nums text-slate-600 dark:text-slate-400">
+                <strong className="text-slate-900 dark:text-slate-100 font-bold">
                   {userPosts.length}
                 </strong>{' '}
                 bài viết
               </span>
               {isOwnProfile && (
-                <span className="tabular-nums text-slate-600">
-                  <strong className="text-slate-900 font-bold">
+                <span className="tabular-nums text-slate-600 dark:text-slate-400">
+                  <strong className="text-slate-900 dark:text-slate-100 font-bold">
                     {myFriends.length}
                   </strong>{' '}
                   bạn bè
                 </span>
               )}
-              <span className="tabular-nums text-slate-600">
-                <strong className="text-slate-900 font-bold">
+              <span className="tabular-nums text-slate-600 dark:text-slate-400">
+                <strong className="text-slate-900 dark:text-slate-100 font-bold">
                   {profile.followersCount}
                 </strong>{' '}
                 người theo dõi
               </span>
-              <span className="tabular-nums text-slate-600">
-                <strong className="text-slate-900 font-bold">
+              <span className="tabular-nums text-slate-600 dark:text-slate-400">
+                <strong className="text-slate-900 dark:text-slate-100 font-bold">
                   {profile.followingCount}
                 </strong>{' '}
                 đang theo dõi
@@ -546,14 +554,14 @@ export function ProfileView({
 
       {/* Tabs */}
       {isOwnProfile && (
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-white rounded-xl border border-slate-200/80 w-fit">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 w-fit">
           <button
             type="button"
             onClick={() => setTab('posts')}
             className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
               tab === 'posts'
                 ? 'bg-[#0066D6] text-white'
-                : 'text-slate-600 hover:text-slate-900'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Bài viết ({userPosts.length})
@@ -564,7 +572,7 @@ export function ProfileView({
             className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
               tab === 'friends'
                 ? 'bg-[#0066D6] text-white'
-                : 'text-slate-600 hover:text-slate-900'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Bạn bè ({myFriends.length})
@@ -575,7 +583,7 @@ export function ProfileView({
             className={`min-h-[40px] px-4 py-1.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
               tab === 'saved'
                 ? 'bg-[#0066D6] text-white'
-                : 'text-slate-600 hover:text-slate-900'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Đã lưu ({savedPosts.length})
@@ -586,10 +594,10 @@ export function ProfileView({
       {/* Friends Grid or Posts List */}
       {tab === 'friends' && isOwnProfile ? (
         myFriends.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-2">
-            <Users className="w-8 h-8 text-slate-300 mx-auto" aria-hidden="true" />
-            <p className="text-sm text-slate-600">
-              Bạn chưa kết bạn với ai. Hãy qua mục Khám phá để gửi lời mời kết bạn!
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center space-y-2">
+            <Users className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" aria-hidden="true" />
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Bạn chưa kết bạn với ai. Hãy qua mục Bạn bè để gửi lời mời kết bạn!
             </p>
           </div>
         ) : (
@@ -597,7 +605,7 @@ export function ProfileView({
             {myFriends.map((friend) => (
               <div
                 key={friend.uid}
-                className="bg-white rounded-2xl border border-slate-200/80 p-4 flex items-center justify-between gap-3"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 flex items-center justify-between gap-3"
               >
                 <button
                   type="button"
@@ -610,10 +618,10 @@ export function ProfileView({
                     size="md"
                   />
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm text-slate-900 truncate">
+                    <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                       {friend.displayName}
                     </div>
-                    <div className="text-xs text-slate-500 truncate">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       @{friend.handle}
                     </div>
                   </div>
@@ -621,7 +629,7 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={() => onStartChat(friend)}
-                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Nhắn tin</span>
@@ -631,7 +639,7 @@ export function ProfileView({
           </div>
         )
       ) : displayedPosts.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-sm text-slate-600">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center text-sm text-slate-600 dark:text-slate-400">
           {tab === 'saved'
             ? 'Bạn chưa lưu bài viết nào.'
             : 'Chưa có bài viết nào được đăng.'}
@@ -659,18 +667,18 @@ export function ProfileView({
           role="dialog"
           aria-modal="true"
           aria-label="Chỉnh sửa hồ sơ"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-bold text-slate-900">
+              <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
                 Chỉnh sửa hồ sơ cá nhân
               </h3>
               <button
                 type="button"
                 onClick={() => setEditing(false)}
                 aria-label="Đóng"
-                className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -678,7 +686,7 @@ export function ProfileView({
 
             <form onSubmit={handleSaveProfile} className="space-y-4">
               {/* Avatar Upload Block */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 p-3.5 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <Avatar
                     src={avatarUrl}
@@ -686,10 +694,10 @@ export function ProfileView({
                     size="lg"
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-800">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                       Ảnh đại diện
                     </div>
-                    <div className="text-xs text-slate-500">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       Tải trực tiếp ảnh từ thiết bị của bạn
                     </div>
                   </div>
@@ -705,21 +713,21 @@ export function ProfileView({
                   type="button"
                   disabled={uploadingAvatar}
                   onClick={() => modalAvatarInputRef.current?.click()}
-                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[#0066D6]" aria-hidden="true" />
+                  <Upload className="w-3.5 h-3.5 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                   <span>{uploadingAvatar ? 'Đang tải...' : 'Tải ảnh lên'}</span>
                 </button>
               </div>
 
               {/* Cover Upload Block */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-semibold text-slate-800">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                       Ảnh bìa trang cá nhân
                     </div>
-                    <div className="text-xs text-slate-500">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       Chọn ảnh ngang từ máy của bạn
                     </div>
                   </div>
@@ -734,13 +742,13 @@ export function ProfileView({
                     type="button"
                     disabled={uploadingCover}
                     onClick={() => modalCoverInputRef.current?.click()}
-                    className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
-                    <Upload className="w-3.5 h-3.5 text-[#0066D6]" aria-hidden="true" />
+                    <Upload className="w-3.5 h-3.5 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                     <span>{uploadingCover ? 'Đang tải...' : 'Đổi ảnh bìa'}</span>
                   </button>
                 </div>
-                <div className="h-24 rounded-lg overflow-hidden border border-slate-200 bg-slate-200">
+                <div className="h-24 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-200 dark:bg-slate-800">
                   <ResolvedImage
                     src={coverUrl || DEFAULT_COVER_IMAGE}
                     alt="Xem trước ảnh bìa"
@@ -750,11 +758,13 @@ export function ProfileView({
               </div>
 
               {uploadError && (
-                <p className="text-xs text-rose-600 font-medium">{uploadError}</p>
+                <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                  {uploadError}
+                </p>
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Tên hiển thị
                 </label>
                 <input
@@ -763,12 +773,12 @@ export function ProfileView({
                   onChange={(e) => setDisplayName(e.target.value.slice(0, 80))}
                   maxLength={80}
                   required
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0066D6] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Tên người dùng (@handle)
                 </label>
                 <input
@@ -777,12 +787,12 @@ export function ProfileView({
                   onChange={(e) => setHandle(e.target.value.slice(0, 40))}
                   maxLength={40}
                   required
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0066D6] focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   Giới thiệu bản thân
                 </label>
                 <textarea
@@ -791,13 +801,13 @@ export function ProfileView({
                   rows={3}
                   maxLength={300}
                   placeholder="Chia sẻ đôi nét về bạn..."
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 resize-none focus:border-[#0066D6] focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 resize-none focus:border-[#0066D6] focus:outline-none"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Công việc / Học tập
                   </label>
                   <input
@@ -806,11 +816,11 @@ export function ProfileView({
                     onChange={(e) => setWork(e.target.value.slice(0, 100))}
                     maxLength={100}
                     placeholder="VD: Kỹ sư phần mềm"
-                    className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0066D6] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Nơi ở hiện tại
                   </label>
                   <input
@@ -819,7 +829,7 @@ export function ProfileView({
                     onChange={(e) => setLocation(e.target.value.slice(0, 80))}
                     maxLength={80}
                     placeholder="VD: TP. Hồ Chí Minh"
-                    className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0066D6] focus:outline-none"
                   />
                 </div>
               </div>
@@ -828,7 +838,7 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={() => setEditing(false)}
-                  className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Hủy
                 </button>

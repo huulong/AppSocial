@@ -177,33 +177,33 @@ export function OperatorPanelView({
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#0066D6]/10 text-[#0066D6] flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#0066D6]/10 dark:bg-sky-500/20 text-[#0066D6] dark:text-sky-400 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-6 h-6" aria-hidden="true" />
             </div>
             <div>
-              <h1 className="font-display text-xl font-bold text-slate-900">
+              <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
                 Trung tâm điều hành SocialApp
               </h1>
-              <p className="text-sm text-slate-600 mt-0.5">
+              <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
                 {APP_OPERATOR.role}:{' '}
-                <strong className="font-semibold text-slate-900">
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">
                   {APP_OPERATOR.name}
                 </strong>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setSubTab('reports')}
               className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                 subTab === 'reports'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               Báo cáo ({pendingReports.length})
@@ -213,8 +213,8 @@ export function OperatorPanelView({
               onClick={() => setSubTab('content')}
               className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                 subTab === 'content'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               Kiểm duyệt
@@ -224,8 +224,8 @@ export function OperatorPanelView({
               onClick={() => setSubTab('team')}
               className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                 subTab === 'team'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               Đội ngũ
@@ -234,30 +234,36 @@ export function OperatorPanelView({
         </div>
 
         {/* Summary KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-slate-100">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
           <div>
-            <div className="text-2xl font-bold text-slate-900 tabular-nums">
+            <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
               {profiles.length}
             </div>
-            <div className="text-xs text-slate-500 mt-0.5">Thành viên</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Thành viên
+            </div>
           </div>
           <div>
-            <div className="text-2xl font-bold text-slate-900 tabular-nums">
+            <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
               {posts.length}
             </div>
-            <div className="text-xs text-slate-500 mt-0.5">Bài viết</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Bài viết
+            </div>
           </div>
           <div>
-            <div className="text-2xl font-bold text-slate-900 tabular-nums">
+            <div className="text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
               {stories.length}
             </div>
-            <div className="text-xs text-slate-500 mt-0.5">Khoảnh khắc</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Khoảnh khắc
+            </div>
           </div>
           <div>
-            <div className="text-2xl font-bold text-rose-600 tabular-nums">
+            <div className="text-2xl font-bold text-rose-600 dark:text-rose-400 tabular-nums">
               {pendingReports.length}
             </div>
-            <div className="text-xs text-slate-500 mt-0.5">
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Báo cáo chờ xử lý
             </div>
           </div>
@@ -266,31 +272,31 @@ export function OperatorPanelView({
 
       {/* Reports Tab */}
       {subTab === 'reports' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-100">
-            <h2 className="font-display font-bold text-base text-slate-900">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800">
+            <h2 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
               Báo cáo nội dung từ cộng đồng
             </h2>
           </div>
 
           {reports.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-600">
+            <div className="p-10 text-center text-sm text-slate-600 dark:text-slate-400">
               Chưa có báo cáo vi phạm nào cần xử lý.
             </div>
           ) : (
-            <ul className="divide-y divide-slate-100">
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
               {reports.map((rep) => (
                 <li
                   key={rep.id}
                   className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span className="font-semibold text-slate-900">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
                         {rep.reporterName}
                       </span>
                       <span>báo cáo bài của</span>
-                      <span className="font-semibold text-slate-900">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
                         {rep.postAuthorName}
                       </span>
                       <span aria-hidden="true">·</span>
@@ -299,10 +305,10 @@ export function OperatorPanelView({
                       <span
                         className={
                           rep.status === 'pending'
-                            ? 'text-amber-700 font-semibold'
+                            ? 'text-amber-700 dark:text-amber-400 font-semibold'
                             : rep.status === 'resolved'
-                              ? 'text-emerald-700 font-semibold'
-                              : 'text-slate-500'
+                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                              : 'text-slate-500 dark:text-slate-400'
                         }
                       >
                         {rep.status === 'pending'
@@ -312,11 +318,11 @@ export function OperatorPanelView({
                             : 'Đã bỏ qua'}
                       </span>
                     </div>
-                    <p className="text-sm font-medium text-rose-700">
+                    <p className="text-sm font-medium text-rose-700 dark:text-rose-400">
                       Lý do: {rep.reason}
                     </p>
                     {rep.postPreview && (
-                      <p className="text-xs text-slate-600 line-clamp-2">
+                      <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
                         “{rep.postPreview}”
                       </p>
                     )}
@@ -337,7 +343,7 @@ export function OperatorPanelView({
                         type="button"
                         disabled={busyId === rep.id}
                         onClick={() => handleDismissReport(rep.id)}
-                        className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <XCircle className="w-4 h-4" aria-hidden="true" />
                         <span>Bỏ qua</span>
@@ -354,29 +360,29 @@ export function OperatorPanelView({
       {/* Content Moderation Tab */}
       {subTab === 'content' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-slate-100">
-              <h2 className="font-display font-bold text-base text-slate-900">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800">
+              <h2 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
                 Kiểm duyệt bài viết ({posts.length})
               </h2>
             </div>
             {posts.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 Chưa có bài viết nào.
               </div>
             ) : (
-              <ul className="divide-y divide-slate-100">
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {posts.map((post) => (
                   <li
                     key={post.id}
                     className="p-4 flex items-start justify-between gap-4"
                   >
                     <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <button
                           type="button"
                           onClick={() => onSelectProfile(post.authorId)}
-                          className="font-semibold text-slate-900 hover:text-[#0066D6] cursor-pointer"
+                          className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#0066D6] dark:hover:text-sky-400 cursor-pointer"
                         >
                           {post.authorName}
                         </button>
@@ -385,7 +391,7 @@ export function OperatorPanelView({
                         <span aria-hidden="true">·</span>
                         <span>{formatTimeAgo(post.createdAt)}</span>
                       </div>
-                      <p className="text-sm text-slate-800 line-clamp-2">
+                      <p className="text-sm text-slate-800 dark:text-slate-200 line-clamp-2">
                         {post.text}
                       </p>
                     </div>
@@ -394,7 +400,7 @@ export function OperatorPanelView({
                       type="button"
                       disabled={busyId === post.id}
                       onClick={() => handleModeratorDeletePost(post)}
-                      className="min-h-[40px] px-3 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      className="min-h-[40px] px-3 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                       <span>Gỡ bài</span>
@@ -405,31 +411,31 @@ export function OperatorPanelView({
             )}
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-slate-100">
-              <h2 className="font-display font-bold text-base text-slate-900">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800">
+              <h2 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
                 Kiểm duyệt khoảnh khắc ({stories.length})
               </h2>
             </div>
             {stories.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 Chưa có khoảnh khắc nào.
               </div>
             ) : (
-              <ul className="divide-y divide-slate-100">
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                 {stories.map((st) => (
                   <li
                     key={st.id}
                     className="p-4 flex items-center justify-between gap-4"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                         {st.authorName} ·{' '}
-                        <span className="font-normal text-slate-500">
+                        <span className="font-normal text-slate-500 dark:text-slate-400">
                           {formatTimeAgo(st.createdAt)}
                         </span>
                       </div>
-                      <p className="text-sm text-slate-700 truncate mt-0.5">
+                      <p className="text-sm text-slate-700 dark:text-slate-300 truncate mt-0.5">
                         {st.text}
                       </p>
                     </div>
@@ -437,7 +443,7 @@ export function OperatorPanelView({
                       type="button"
                       disabled={busyId === st.id}
                       onClick={() => handleModeratorDeleteStory(st.id)}
-                      className="min-h-[40px] px-3 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      className="min-h-[40px] px-3 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                       <span>Gỡ tin</span>
@@ -452,17 +458,17 @@ export function OperatorPanelView({
 
       {/* Team Tab */}
       {subTab === 'team' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-slate-100 space-y-1">
-            <h2 className="font-display font-bold text-base text-slate-900">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 space-y-1">
+            <h2 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
               Ban điều hành &amp; Phân quyền kiểm duyệt
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               Người điều hành chính: <strong>{APP_OPERATOR.name}</strong> ({APP_OPERATOR.email})
             </p>
           </div>
 
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {profiles.map((person) => {
               const isPrimary =
                 person.uid === currentUser.uid &&
@@ -483,10 +489,10 @@ export function OperatorPanelView({
                       size="md"
                     />
                     <div className="min-w-0">
-                      <div className="font-semibold text-sm text-slate-900 truncate">
+                      <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                         {person.displayName}
                       </div>
-                      <div className="text-xs text-slate-500 truncate">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         @{person.handle} ·{' '}
                         {isPrimary
                           ? 'Người điều hành chính'
@@ -504,7 +510,7 @@ export function OperatorPanelView({
                           type="button"
                           disabled={busyId === person.uid}
                           onClick={() => handleRevokeModerator(person.uid)}
-                          className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-400 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Shield className="w-4 h-4" aria-hidden="true" />
                           <span>Thu hồi quyền</span>

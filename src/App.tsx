@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import {
   collection,
@@ -15,6 +15,7 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -26,13 +27,16 @@ import {
   Home,
   LogOut,
   MessageSquare,
+  Moon,
   Search,
   ShieldCheck,
   Sparkles,
+  Sun,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { useTheme } from './hooks/useTheme';
 import { AuthGate } from './components/AuthGate';
 import { Avatar } from './components/Avatar';
 import { CallOverlay } from './components/CallOverlay';
@@ -40,10 +44,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExplorePeopleView } from './components/ExplorePeopleView';
 import { MessagesView } from './components/MessagesView';
 import { NotificationsView } from './components/NotificationsView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OperatorPanelView } from './components/OperatorPanelView';
 import { PostCard } from './components/PostCard';
 import { PostComposer } from './components/PostComposer';
 import { ProfileView } from './components/ProfileView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { StoriesStrip } from './components/StoriesStrip';
 import {
   APP_OPERATOR,
@@ -55,12 +61,15 @@ import {
   CURATED_GALLERY,
   DEFAULT_COVER_IMAGE,
   FriendRequest,
+  GroupChat,
+  isPresenceOnline,
   makeSafeHandle,
   NavTab,
   NotificationItem,
   POST_TOPICS,
   Post,
   PostTopic,
+  PresenceRecord,
   PublicProfile,
   Story,
 } from './types/social';
@@ -71,6 +80,7 @@ import {
 } from './utils/soundEffects';
 
 function SocialAppContent() {
+  const { isDark, toggleTheme } = useTheme();
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [currentUserProfile, setCurrentUserProfile] =
@@ -81,6 +91,7 @@ function SocialAppContent() {
     null
   );
   const [chatTarget, setChatTarget] = useState<PublicProfile | null>(null);
+  const [chatGroupId, setChatGroupId] = useState<string | null>(null);
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [stories, setStories] = useState<Story[]>([]);
@@ -104,6 +115,10 @@ function SocialAppContent() {
   const [seedingSample, setSeedingSample] = useState(false);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [groupChats, setGroupChats] = useState<GroupChat[]>([]);
+  const [presenceMap, setPresenceMap] = useState<Map<string, PresenceRecord>>(
+    new Map()
+  );
   const [activeChatConvId, setActiveChatConvId] = useState<string | null>(null);
   const [liveToast, setLiveToast] = useState<{
     id: string;
@@ -112,14 +127,18 @@ function SocialAppContent() {
     body: string;
     avatar: string;
     targetProfile?: PublicProfile;
+    targetGroupId?: string;
     navTab: NavTab;
   } | null>(null);
 
   const deliveredAckRef = useRef<Set<string>>(new Set());
   const prevConvUpdatedRef = useRef<Map<string, number>>(new Map());
   const convInitializedRef = useRef(false);
+  const prevGroupUpdatedRef = useRef<Map<string, number>>(new Map());
+  const groupInitializedRef = useRef(false);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifInitializedRef = useRef(false);
+  const currentTypingTargetRef = useRef<string>('');
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
   const activeChatConvIdRef = useRef(activeChatConvId);
@@ -157,7 +176,11 @@ function SocialAppContent() {
 
         setHasAdminDoc(adminSnap.exists());
 
-        if (!privSnap.exists() || !pubSnap.exists() || (isPrimaryOp && !adminSnap.exists())) {
+        if (
+          !privSnap.exists() ||
+          !pubSnap.exists() ||
+          (isPrimaryOp && !adminSnap.exists())
+        ) {
           const displayName = (
             isPrimaryOp
               ? APP_OPERATOR.name
@@ -226,8 +249,14 @@ function SocialAppContent() {
   // Unlock Web Audio on first user interaction
   useEffect(() => {
     const handleUnlock = () => unlockAudio();
-    window.addEventListener('pointerdown', handleUnlock, { once: true, passive: true });
-    window.addEventListener('keydown', handleUnlock, { once: true, passive: true });
+    window.addEventListener('pointerdown', handleUnlock, {
+      once: true,
+      passive: true,
+    });
+    window.addEventListener('keydown', handleUnlock, {
+      once: true,
+      passive: true,
+    });
     return () => {
       window.removeEventListener('pointerdown', handleUnlock);
       window.removeEventListener('keydown', handleUnlock);
@@ -241,7 +270,76 @@ function SocialAppContent() {
     return () => window.clearTimeout(timer);
   }, [liveToast?.id]);
 
-  // 2. Subscribe to own public profile + public posts + stories + profiles + notifications
+  // Write presence record safely
+  const writeOwnPresence = useCallback(
+    (targetUid: string, isOnline: boolean, typingInConvId: string) => {
+      void setDoc(
+        doc(db, 'presence', targetUid),
+        {
+          uid: targetUid,
+          isOnline,
+          typingInConvId: typingInConvId.slice(0, 140),
+          lastActiveAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {
+        // Ignore transient offline/signout presence write failure
+      });
+    },
+    []
+  );
+
+  // Presence heartbeat & page lifecycle
+  useEffect(() => {
+    if (!authReady || !uid) return;
+
+    writeOwnPresence(uid, true, currentTypingTargetRef.current);
+
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        writeOwnPresence(uid, true, currentTypingTargetRef.current);
+      }
+    }, 45_000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        currentTypingTargetRef.current = '';
+        writeOwnPresence(uid, false, '');
+      } else {
+        writeOwnPresence(uid, true, currentTypingTargetRef.current);
+      }
+    };
+
+    const handlePageHide = () => {
+      currentTypingTargetRef.current = '';
+      writeOwnPresence(uid, false, '');
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handlePageHide);
+      currentTypingTargetRef.current = '';
+      writeOwnPresence(uid, false, '');
+    };
+  }, [authReady, uid, writeOwnPresence]);
+
+  // Debounced/deduped typing target change handler
+  const handleTypingTargetChange = useCallback(
+    (convId: string) => {
+      if (!uid) return;
+      const clean = convId.slice(0, 140);
+      if (currentTypingTargetRef.current === clean) return;
+      currentTypingTargetRef.current = clean;
+      writeOwnPresence(uid, true, clean);
+    },
+    [uid, writeOwnPresence]
+  );
+
+  // 2. Subscribe to own public profile + feed + stories + profiles + notifications + chats + presence
   useEffect(() => {
     if (!authReady || !uid) return;
 
@@ -254,6 +352,23 @@ function SocialAppContent() {
       },
       (error) => {
         handleFirestoreError(error, OperationType.GET, `publicProfiles/${uid}`);
+      }
+    );
+
+    const unsubPresence = onSnapshot(
+      query(collection(db, 'presence'), limit(60)),
+      (snap) => {
+        const nextMap = new Map<string, PresenceRecord>();
+        snap.docs.forEach((d) => {
+          const data = d.data() as PresenceRecord;
+          if (data?.uid) {
+            nextMap.set(data.uid, data);
+          }
+        });
+        setPresenceMap(nextMap);
+      },
+      () => {
+        // Ignore transient presence subscription failures
       }
     );
 
@@ -362,7 +477,10 @@ function SocialAppContent() {
               setLiveToast({
                 id: `n_${newest.id}`,
                 kind: 'notif',
-                title: `${newest.actorName} đã tương tác với bạn`,
+                title:
+                  newest.type === 'missed_call'
+                    ? `Cuộc gọi nhỡ từ ${newest.actorName}`
+                    : `${newest.actorName} đã tương tác với bạn`,
                 body: newest.preview || 'Bạn có thông báo mới',
                 avatar: newest.actorAvatar,
                 navTab: 'notifications',
@@ -480,6 +598,59 @@ function SocialAppContent() {
       }
     );
 
+    const unsubGroupChats = onSnapshot(
+      query(
+        collection(db, 'groupChats'),
+        where('memberIds', 'array-contains', uid),
+        limit(30)
+      ),
+      (snap) => {
+        const list: GroupChat[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<GroupChat, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = a.updatedAt?.toMillis?.() ?? 0;
+          const tb = b.updatedAt?.toMillis?.() ?? 0;
+          return tb - ta;
+        });
+
+        list.forEach((group) => {
+          const updatedMs = group.updatedAt?.toMillis?.() ?? 0;
+          const prevMs = prevGroupUpdatedRef.current.get(group.id) ?? 0;
+          const isIncoming = group.lastSenderId !== uid && updatedMs > 0;
+
+          if (isIncoming && groupInitializedRef.current && updatedMs > prevMs) {
+            playMessageSound();
+            const isViewingThisGroup =
+              activeTabRef.current === 'messages' &&
+              activeChatConvIdRef.current === `group_${group.id}`;
+            if (!isViewingThisGroup) {
+              setLiveToast({
+                id: `grp_${group.id}_${updatedMs}`,
+                kind: 'message',
+                title: `Nhóm ${group.name}`,
+                body: `${group.lastSenderName}: ${group.lastMessage}`,
+                avatar: group.memberAvatars?.[group.lastSenderId] || '',
+                targetGroupId: group.id,
+                navTab: 'messages',
+              });
+            }
+          }
+
+          if (updatedMs > 0) {
+            prevGroupUpdatedRef.current.set(group.id, updatedMs);
+          }
+        });
+
+        groupInitializedRef.current = true;
+        setGroupChats(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'groupChats');
+      }
+    );
+
     // One-time load for following & bookmarks + live updates
     const unsubFollowing = onSnapshot(
       query(collection(db, 'users', uid, 'following'), limit(100)),
@@ -520,17 +691,21 @@ function SocialAppContent() {
 
     return () => {
       unsubMyProfile();
+      unsubPresence();
       unsubPublicPosts();
       unsubMyPosts();
       unsubStories();
       unsubProfiles();
       unsubNotifs();
       unsubConversations();
+      unsubGroupChats();
       unsubFollowing();
       unsubFriendReqs();
       convInitializedRef.current = false;
+      groupInitializedRef.current = false;
       notifInitializedRef.current = false;
       prevConvUpdatedRef.current.clear();
+      prevGroupUpdatedRef.current.clear();
       seenNotifIdsRef.current.clear();
       deliveredAckRef.current.clear();
     };
@@ -640,7 +815,7 @@ function SocialAppContent() {
 
   const unreadMessagesCount = useMemo(() => {
     if (!uid) return 0;
-    return conversations.filter((conv) => {
+    const directUnread = conversations.filter((conv) => {
       if (conv.lastSenderId === uid) return false;
       const isA = conv.participantAId === uid;
       const mySeenMs =
@@ -649,7 +824,16 @@ function SocialAppContent() {
       const updatedMs = conv.updatedAt?.toMillis?.() ?? 0;
       return updatedMs > mySeenMs;
     }).length;
-  }, [conversations, uid]);
+
+    const groupUnread = groupChats.filter((g) => {
+      if (g.lastSenderId === uid) return false;
+      const mySeenMs = g.seenBy?.[uid]?.toMillis?.() ?? 0;
+      const updatedMs = g.updatedAt?.toMillis?.() ?? 0;
+      return updatedMs > mySeenMs;
+    }).length;
+
+    return directUnread + groupUnread;
+  }, [conversations, groupChats, uid]);
 
   const pendingFriendReqCount = useMemo(
     () =>
@@ -697,7 +881,11 @@ function SocialAppContent() {
         const matchText = post.text.toLowerCase().includes(q);
         const matchAuthor = post.authorName.toLowerCase().includes(q);
         const matchTopic = post.topic.toLowerCase().includes(q);
-        if (!matchText && !matchAuthor && !matchTopic) return false;
+        const matchShared =
+          post.sharedPost?.text.toLowerCase().includes(q) || false;
+        if (!matchText && !matchAuthor && !matchTopic && !matchShared) {
+          return false;
+        }
       }
       return true;
     });
@@ -767,6 +955,7 @@ function SocialAppContent() {
           topic: sp.topic,
           mood: sp.mood,
           imageUrl: sp.imageUrl,
+          imageUrls: [sp.imageUrl],
           visibility: 'public',
           likesCount: 0,
           commentsCount: 0,
@@ -805,14 +994,29 @@ function SocialAppContent() {
   };
 
   const openChatWith = (target: PublicProfile) => {
+    setChatGroupId(null);
     setChatTarget(target);
     setActiveTab('messages');
   };
 
+  const openGroupChat = (groupId: string) => {
+    setChatTarget(null);
+    setChatGroupId(groupId);
+    setActiveTab('messages');
+  };
+
+  const handleSignOut = () => {
+    if (uid) {
+      currentTypingTargetRef.current = '';
+      writeOwnPresence(uid, false, '');
+    }
+    void signOut(auth);
+  };
+
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#f0f2f5] flex items-center justify-center">
-        <div className="text-sm font-medium text-slate-600">
+      <div className="min-h-screen bg-[#f0f2f5] dark:bg-slate-950 flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
           Đang tải SocialApp...
         </div>
       </div>
@@ -825,8 +1029,8 @@ function SocialAppContent() {
 
   if (!currentUserProfile) {
     return (
-      <div className="min-h-screen bg-[#f0f2f5] flex items-center justify-center">
-        <div className="text-sm font-medium text-slate-600">
+      <div className="min-h-screen bg-[#f0f2f5] dark:bg-slate-950 flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
           Đang khởi tạo hồ sơ của bạn...
         </div>
       </div>
@@ -837,10 +1041,10 @@ function SocialAppContent() {
     profiles.find((p) => p.uid === selectedProfileUid) || currentUserProfile;
 
   return (
-    <div className="min-h-screen bg-[#f0f2f5] text-slate-900 pb-20 md:pb-10">
+    <div className="min-h-screen bg-[#f0f2f5] dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-10 transition-colors">
       {/* Desktop & Mobile Top Navigation (3-zone contract) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sm:gap-8">
           {/* Zone 1: Brand wordmark */}
           <button
             type="button"
@@ -850,7 +1054,7 @@ function SocialAppContent() {
             <span className="w-8 h-8 rounded-lg bg-[#0066D6] text-white flex items-center justify-center">
               <Globe className="w-4 h-4" aria-hidden="true" />
             </span>
-            <span className="font-display text-lg font-bold tracking-tight text-slate-900">
+            <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
               SocialApp
             </span>
           </button>
@@ -865,8 +1069,8 @@ function SocialAppContent() {
               onClick={() => setActiveTab('feed')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 activeTab === 'feed'
-                  ? 'text-[#0066D6] font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Bảng tin
@@ -876,13 +1080,13 @@ function SocialAppContent() {
               onClick={() => setActiveTab('explore')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'explore'
-                  ? 'text-[#0066D6] font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <span>Bạn bè</span>
               {pendingFriendReqCount > 0 && (
-                <span className="text-xs font-bold text-rose-600 tabular-nums">
+                <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
                   ({pendingFriendReqCount})
                 </span>
               )}
@@ -892,13 +1096,13 @@ function SocialAppContent() {
               onClick={() => setActiveTab('messages')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'messages'
-                  ? 'text-[#0066D6] font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <span>Tin nhắn</span>
               {unreadMessagesCount > 0 && (
-                <span className="text-xs font-bold text-rose-600 tabular-nums">
+                <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
                   ({unreadMessagesCount})
                 </span>
               )}
@@ -908,13 +1112,13 @@ function SocialAppContent() {
               onClick={() => setActiveTab('notifications')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'notifications'
-                  ? 'text-[#0066D6] font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <span>Thông báo</span>
               {unreadNotifCount > 0 && (
-                <span className="text-xs font-bold text-rose-600 tabular-nums">
+                <span className="text-xs font-bold text-rose-600 dark:text-rose-400 tabular-nums">
                   ({unreadNotifCount})
                 </span>
               )}
@@ -925,8 +1129,8 @@ function SocialAppContent() {
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 activeTab === 'profile' &&
                 selectedProfileUid === currentUserProfile.uid
-                  ? 'text-[#0066D6] font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Trang cá nhân
@@ -937,8 +1141,8 @@ function SocialAppContent() {
                 onClick={() => setActiveTab('operator')}
                 className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                   activeTab === 'operator'
-                    ? 'text-[#0066D6] font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -947,12 +1151,25 @@ function SocialAppContent() {
             )}
           </nav>
 
-          {/* Zone 3: Primary user action */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Theme Toggle & Sign Out */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => signOut(auth)}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-medium text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={toggleTheme}
+              aria-label={isDark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+              title={isDark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+              className="min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              {isDark ? (
+                <Sun className="w-4 h-4 text-amber-400" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="min-h-[40px] px-3 sm:px-3.5 py-1.5 rounded-lg text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut className="w-4 h-4" aria-hidden="true" />
               <span>Đăng xuất</span>
@@ -967,7 +1184,7 @@ function SocialAppContent() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Desktop Left Sidebar */}
             <aside className="hidden lg:block lg:col-span-4 space-y-4 sticky top-20">
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
                 <button
                   type="button"
                   onClick={() => openProfile(currentUserProfile.uid)}
@@ -979,53 +1196,59 @@ function SocialAppContent() {
                     size="lg"
                   />
                   <div className="min-w-0">
-                    <div className="font-display font-bold text-base text-slate-900 group-hover:text-[#0066D6] transition-colors truncate">
+                    <div className="font-display font-bold text-base text-slate-900 dark:text-slate-100 group-hover:text-[#0066D6] dark:group-hover:text-sky-400 transition-colors truncate">
                       {currentUserProfile.displayName}
                     </div>
-                    <div className="text-xs text-slate-500 truncate">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       @{currentUserProfile.handle}
                     </div>
                   </div>
                 </button>
 
                 {currentUserProfile.bio && (
-                  <p className="text-sm text-slate-600 leading-relaxed">
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                     {currentUserProfile.bio}
                   </p>
                 )}
 
-                <div className="pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2 text-center">
                   <div>
-                    <div className="font-bold text-base text-slate-900 tabular-nums">
+                    <div className="font-bold text-base text-slate-900 dark:text-slate-100 tabular-nums">
                       {currentUserProfile.postsCount}
                     </div>
-                    <div className="text-xs text-slate-500">Bài viết</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Bài viết
+                    </div>
                   </div>
                   <div>
-                    <div className="font-bold text-base text-slate-900 tabular-nums">
+                    <div className="font-bold text-base text-slate-900 dark:text-slate-100 tabular-nums">
                       {currentUserProfile.followersCount}
                     </div>
-                    <div className="text-xs text-slate-500">Theo dõi</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Theo dõi
+                    </div>
                   </div>
                   <div>
-                    <div className="font-bold text-base text-slate-900 tabular-nums">
+                    <div className="font-bold text-base text-slate-900 dark:text-slate-100 tabular-nums">
                       {currentUserProfile.followingCount}
                     </div>
-                    <div className="text-xs text-slate-500">Đang theo</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Đang theo
+                    </div>
                   </div>
                 </div>
               </div>
 
               {/* Quick Community List */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-3.5">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-display font-bold text-sm text-slate-900">
+                  <h2 className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
                     Thành viên nổi bật
                   </h2>
                   <button
                     type="button"
                     onClick={() => setActiveTab('explore')}
-                    className="text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#0066D6] dark:text-sky-400 hover:underline cursor-pointer"
                   >
                     Xem tất cả
                   </button>
@@ -1033,7 +1256,7 @@ function SocialAppContent() {
 
                 {profiles.filter((p) => p.uid !== currentUserProfile.uid)
                   .length === 0 ? (
-                  <p className="text-xs text-slate-500 leading-relaxed">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                     Mời bạn bè đăng nhập bằng Google để kết nối và trò chuyện cùng nhau.
                   </p>
                 ) : (
@@ -1041,46 +1264,59 @@ function SocialAppContent() {
                     {profiles
                       .filter((p) => p.uid !== currentUserProfile.uid)
                       .slice(0, 4)
-                      .map((person) => (
-                        <li key={person.uid}>
-                          <button
-                            type="button"
-                            onClick={() => openProfile(person.uid)}
-                            className="w-full flex items-center gap-3 text-left hover:bg-slate-50 p-1.5 -mx-1.5 rounded-xl transition-colors cursor-pointer"
-                          >
-                            <Avatar
-                              src={person.avatarUrl}
-                              name={person.displayName}
-                              size="sm"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-sm font-semibold text-slate-900 truncate">
-                                {person.displayName}
+                      .map((person) => {
+                        const online = isPresenceOnline(
+                          presenceMap.get(person.uid)
+                        );
+                        return (
+                          <li key={person.uid}>
+                            <button
+                              type="button"
+                              onClick={() => openProfile(person.uid)}
+                              className="w-full flex items-center gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 p-1.5 -mx-1.5 rounded-xl transition-colors cursor-pointer"
+                            >
+                              <div className="relative shrink-0">
+                                <Avatar
+                                  src={person.avatarUrl}
+                                  name={person.displayName}
+                                  size="sm"
+                                />
+                                {online && (
+                                  <span
+                                    title="Đang hoạt động"
+                                    className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
+                                  />
+                                )}
                               </div>
-                              <div className="text-xs text-slate-500 truncate">
-                                @{person.handle}
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {person.displayName}
+                                </div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                  @{person.handle}
+                                </div>
                               </div>
-                            </div>
-                          </button>
-                        </li>
-                      ))}
+                            </button>
+                          </li>
+                        );
+                      })}
                   </ul>
                 )}
               </div>
 
               {posts.length === 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-3">
-                  <div className="font-display font-bold text-sm text-slate-900">
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">
+                  <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
                     Khởi đầu nhanh
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                     Tạo nhanh 3 bài viết mẫu kèm hình ảnh và 1 khoảnh khắc để trải nghiệm đầy đủ bảng tin.
                   </p>
                   <button
                     type="button"
                     onClick={handleSeedSampleContent}
                     disabled={seedingSample}
-                    className="w-full min-h-[42px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full min-h-[42px] rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4" aria-hidden="true" />
                     <span>
@@ -1090,23 +1326,24 @@ function SocialAppContent() {
                 </div>
               )}
 
-              {/* App Operator Attribution */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-2.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-                  <ShieldCheck className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+              {/* App Install & Operator Attribution */}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">
+                <PWAInstallButton />
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  <ShieldCheck className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                   <span>{APP_OPERATOR.role}</span>
                 </div>
-                <div className="font-display font-bold text-sm text-slate-900">
+                <div className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
                   {APP_OPERATOR.name}
                 </div>
-                <p className="text-xs text-slate-500 leading-relaxed">
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                   Phụ trách quản trị, kiểm duyệt nội dung và vận hành cộng đồng SocialApp.
                 </p>
                 {isOperator && (
                   <button
                     type="button"
                     onClick={() => setActiveTab('operator')}
-                    className="w-full min-h-[40px] rounded-xl bg-[#0066D6]/10 hover:bg-[#0066D6]/15 text-[#0066D6] text-xs font-semibold cursor-pointer"
+                    className="w-full min-h-[40px] rounded-xl bg-[#0066D6]/10 dark:bg-sky-500/15 hover:bg-[#0066D6]/15 dark:hover:bg-sky-500/25 text-[#0066D6] dark:text-sky-400 text-xs font-semibold cursor-pointer"
                   >
                     Mở trung tâm điều hành
                   </button>
@@ -1131,16 +1368,16 @@ function SocialAppContent() {
               />
 
               {/* Search & Feed Filter Controls */}
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto">
                     <button
                       type="button"
                       onClick={() => setFeedMode('all')}
                       className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                         feedMode === 'all'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                     >
                       Tất cả
@@ -1150,8 +1387,8 @@ function SocialAppContent() {
                       onClick={() => setFeedMode('following')}
                       className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                         feedMode === 'following'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                     >
                       Đang theo dõi
@@ -1161,8 +1398,8 @@ function SocialAppContent() {
                       onClick={() => setFeedMode('saved')}
                       className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                         feedMode === 'saved'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                       }`}
                     >
                       Đã lưu
@@ -1180,7 +1417,7 @@ function SocialAppContent() {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Tìm bài viết..."
-                        className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0066D6] focus:outline-none"
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-800 focus:border-[#0066D6] focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1194,7 +1431,7 @@ function SocialAppContent() {
                     className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                       topicFilter === 'all'
                         ? 'bg-[#0066D6] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     Mọi chủ đề
@@ -1207,7 +1444,7 @@ function SocialAppContent() {
                       className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                         topicFilter === t
                           ? 'bg-[#0066D6] text-white'
-                          : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       {t}
@@ -1218,8 +1455,8 @@ function SocialAppContent() {
 
               {/* Posts Feed */}
               {filteredFeedPosts.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-3">
-                  <p className="text-sm text-slate-600">
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center space-y-3">
+                  <p className="text-sm text-slate-600 dark:text-slate-300">
                     {posts.length === 0
                       ? 'Bảng tin chưa có bài viết nào. Hãy đăng bài đầu tiên hoặc tạo bộ bài viết mẫu!'
                       : 'Không có bài viết nào phù hợp với bộ lọc hiện tại.'}
@@ -1274,8 +1511,12 @@ function SocialAppContent() {
             currentUser={currentUserProfile}
             profiles={profiles}
             conversations={conversations}
+            groupChats={groupChats}
+            presenceMap={presenceMap}
             initialTargetUser={chatTarget}
+            initialGroupId={chatGroupId}
             onActiveConvChange={setActiveChatConvId}
+            onTypingTargetChange={handleTypingTargetChange}
             onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
           />
         )}
@@ -1287,6 +1528,23 @@ function SocialAppContent() {
             onNavigateProfile={openProfile}
             onNavigateExplore={() => setActiveTab('explore')}
             onNavigateFeed={() => setActiveTab('feed')}
+            onNavigateChat={(actorId, actorName, actorAvatar) => {
+              const target =
+                profiles.find((p) => p.uid === actorId) || {
+                  uid: actorId,
+                  displayName: actorName,
+                  handle: 'user',
+                  bio: '',
+                  location: '',
+                  work: '',
+                  avatarUrl: actorAvatar,
+                  coverUrl: '',
+                  followersCount: 0,
+                  followingCount: 0,
+                  postsCount: 0,
+                };
+              openChatWith(target);
+            }}
           />
         )}
 
@@ -1319,13 +1577,18 @@ function SocialAppContent() {
           />
         )}
 
-        <footer className="mt-8 pt-4 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <footer className="mt-8 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <span>SocialApp</span>
           <span>
-            {APP_OPERATOR.role}: <strong className="font-semibold text-slate-700">{APP_OPERATOR.name}</strong>
+            {APP_OPERATOR.role}:{' '}
+            <strong className="font-semibold text-slate-700 dark:text-slate-200">
+              {APP_OPERATOR.name}
+            </strong>
           </span>
         </footer>
       </main>
+
+      <OfflineIndicator />
 
       {(outgoingCall || incomingCall) && (
         <CallOverlay
@@ -1348,12 +1611,14 @@ function SocialAppContent() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-16 right-4 left-4 sm:left-auto sm:w-96 z-40 bg-white rounded-2xl border border-slate-200 shadow-lg p-3.5 flex items-start gap-3"
+          className="fixed top-16 right-4 left-4 sm:left-auto sm:w-96 z-40 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg p-3.5 flex items-start gap-3"
         >
           <button
             type="button"
             onClick={() => {
-              if (liveToast.kind === 'message' && liveToast.targetProfile) {
+              if (liveToast.kind === 'message' && liveToast.targetGroupId) {
+                openGroupChat(liveToast.targetGroupId);
+              } else if (liveToast.kind === 'message' && liveToast.targetProfile) {
                 openChatWith(liveToast.targetProfile);
               } else {
                 setActiveTab(liveToast.navTab);
@@ -1368,10 +1633,10 @@ function SocialAppContent() {
               size="md"
             />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-[#0066D6] truncate">
+              <div className="text-xs font-bold text-[#0066D6] dark:text-sky-400 truncate">
                 {liveToast.title}
               </div>
-              <p className="text-sm text-slate-800 line-clamp-2 mt-0.5 break-words">
+              <p className="text-sm text-slate-800 dark:text-slate-200 line-clamp-2 mt-0.5 break-words">
                 {liveToast.body}
               </p>
             </div>
@@ -1380,7 +1645,7 @@ function SocialAppContent() {
             type="button"
             onClick={() => setLiveToast(null)}
             aria-label="Đóng thông báo"
-            className="w-7 h-7 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 flex items-center justify-center shrink-0 cursor-pointer"
+            className="w-7 h-7 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -1390,7 +1655,7 @@ function SocialAppContent() {
       {/* Mobile Bottom Thumb-Zone Navigation Bar (<= 15% mobile height) */}
       <nav
         aria-label="Thanh điều hướng di động"
-        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 grid h-14 ${
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid h-14 ${
           isOperator ? 'grid-cols-6' : 'grid-cols-5'
         }`}
       >
@@ -1398,7 +1663,9 @@ function SocialAppContent() {
           type="button"
           onClick={() => setActiveTab('feed')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'feed' ? 'text-[#0066D6]' : 'text-slate-500'
+            activeTab === 'feed'
+              ? 'text-[#0066D6] dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           <Home className="w-5 h-5" aria-hidden="true" />
@@ -1409,7 +1676,9 @@ function SocialAppContent() {
           type="button"
           onClick={() => setActiveTab('explore')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'explore' ? 'text-[#0066D6]' : 'text-slate-500'
+            activeTab === 'explore'
+              ? 'text-[#0066D6] dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           <Compass className="w-5 h-5" aria-hidden="true" />
@@ -1422,7 +1691,9 @@ function SocialAppContent() {
           type="button"
           onClick={() => setActiveTab('messages')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'messages' ? 'text-[#0066D6]' : 'text-slate-500'
+            activeTab === 'messages'
+              ? 'text-[#0066D6] dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           <MessageSquare className="w-5 h-5" aria-hidden="true" />
@@ -1435,7 +1706,9 @@ function SocialAppContent() {
           type="button"
           onClick={() => setActiveTab('notifications')}
           className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'notifications' ? 'text-[#0066D6]' : 'text-slate-500'
+            activeTab === 'notifications'
+              ? 'text-[#0066D6] dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           <Bell className="w-5 h-5" aria-hidden="true" />
@@ -1448,7 +1721,9 @@ function SocialAppContent() {
           type="button"
           onClick={() => openProfile(currentUserProfile.uid)}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'profile' ? 'text-[#0066D6]' : 'text-slate-500'
+            activeTab === 'profile'
+              ? 'text-[#0066D6] dark:text-sky-400'
+              : 'text-slate-500 dark:text-slate-400'
           }`}
         >
           <UserIcon className="w-5 h-5" aria-hidden="true" />
@@ -1460,7 +1735,9 @@ function SocialAppContent() {
             type="button"
             onClick={() => setActiveTab('operator')}
             className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              activeTab === 'operator' ? 'text-[#0066D6]' : 'text-slate-500'
+              activeTab === 'operator'
+                ? 'text-[#0066D6] dark:text-sky-400'
+                : 'text-slate-500 dark:text-slate-400'
             }`}
           >
             <ShieldCheck className="w-5 h-5" aria-hidden="true" />

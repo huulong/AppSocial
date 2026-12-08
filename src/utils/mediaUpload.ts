@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
-export type MediaKind = 'avatar' | 'cover' | 'story' | 'post';
+export type MediaKind = 'avatar' | 'cover' | 'story' | 'post' | 'chat';
 
 const mediaCache = new Map<string, string>();
 const inflightFetches = new Map<string, Promise<string>>();

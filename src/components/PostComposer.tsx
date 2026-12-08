@@ -22,6 +22,7 @@ interface PostComposerProps {
 }
 
 const MOOD_SUGGESTIONS = ['Vui vẻ', 'Hào hứng', 'Thư giãn', 'Suy tư', 'Bận rộn'];
+const MAX_IMAGES = 4;
 
 export function PostComposer({
   currentUser,
@@ -31,7 +32,7 @@ export function PostComposer({
   const [text, setText] = useState('');
   const [topic, setTopic] = useState<PostTopic>('Cuộc sống');
   const [mood, setMood] = useState('');
-  const [imageUrl, setImageUrl] = useState('');
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [videoUrl, setVideoUrl] = useState('');
   const [visibility, setVisibility] = useState<'public' | 'followers'>('public');
   const [showMediaPanel, setShowMediaPanel] = useState(false);
@@ -92,16 +93,29 @@ export function PostComposer({
     }, 0);
   };
 
-  const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleUploadPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
-    setUploadError('');
+    const remainingSlots = MAX_IMAGES - imageUrls.length;
+    if (remainingSlots <= 0) {
+      setUploadError(`Mỗi bài viết tối đa ${MAX_IMAGES} ảnh.`);
+      return;
+    }
+
+    const toUpload = files.slice(0, remainingSlots);
+    setUploadError(
+      files.length > remainingSlots
+        ? `Chỉ thêm tối đa ${remainingSlots} ảnh nữa (tối đa ${MAX_IMAGES} ảnh/bài).`
+        : ''
+    );
     setUploadingImage(true);
     try {
-      const mediaRef = await uploadImageToMedia(file, currentUser.uid, 'post');
-      setImageUrl(mediaRef);
+      const uploadedRefs = await Promise.all(
+        toUpload.map((file) => uploadImageToMedia(file, currentUser.uid, 'post'))
+      );
+      setImageUrls((prev) => [...prev, ...uploadedRefs].slice(0, MAX_IMAGES));
     } catch (err) {
       setUploadError(
         err instanceof Error ? err.message : 'Không thể tải ảnh lên.'
@@ -111,12 +125,38 @@ export function PostComposer({
     }
   };
 
+  const toggleCuratedImage = (url: string) => {
+    setUploadError('');
+    setImageUrls((prev) => {
+      if (prev.includes(url)) {
+        return prev.filter((item) => item !== url);
+      }
+      if (prev.length >= MAX_IMAGES) {
+        setUploadError(`Mỗi bài viết tối đa ${MAX_IMAGES} ảnh.`);
+        return prev;
+      }
+      return [...prev, url];
+    });
+  };
+
+  const removeImageAt = (index: number) => {
+    setImageUrls((prev) => prev.filter((_, idx) => idx !== index));
+    setUploadError('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedText = text.trim().slice(0, 2000);
-    const cleanImage = imageUrl.trim().slice(0, 500);
+    const cleanImages = imageUrls
+      .map((u) => u.trim().slice(0, 500))
+      .filter(Boolean)
+      .slice(0, MAX_IMAGES);
     const cleanVideo = videoUrl.trim().slice(0, 500);
-    if ((!trimmedText && !cleanImage && !cleanVideo) || submitting || uploadingImage) {
+    if (
+      (!trimmedText && cleanImages.length === 0 && !cleanVideo) ||
+      submitting ||
+      uploadingImage
+    ) {
       return;
     }
 
@@ -136,7 +176,8 @@ export function PostComposer({
         text: trimmedText,
         topic,
         mood: mood.trim().slice(0, 40),
-        imageUrl: cleanImage,
+        imageUrl: cleanImages[0] || '',
+        imageUrls: cleanImages,
         videoUrl: cleanVideo,
         visibility,
         likesCount: 0,
@@ -167,7 +208,7 @@ export function PostComposer({
 
       setText('');
       setMood('');
-      setImageUrl('');
+      setImageUrls([]);
       setVideoUrl('');
       setUploadError('');
       setMentionState(null);
@@ -185,7 +226,7 @@ export function PostComposer({
   return (
     <form
       onSubmit={handleSubmit}
-      className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5"
+      className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5"
     >
       <div className="flex items-start gap-3">
         <Avatar
@@ -206,7 +247,7 @@ export function PostComposer({
               placeholder={`${currentUser.displayName} ơi, hôm nay bạn muốn chia sẻ điều gì? (Gõ @ để gắn thẻ)`}
               rows={3}
               maxLength={2000}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[15px] text-slate-900 placeholder:text-slate-500 resize-none focus:bg-white focus:border-[#0066D6] focus:outline-none focus:ring-2 focus:ring-[#0066D6]/20"
+              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800 px-3.5 py-2.5 text-[15px] text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 resize-none focus:bg-white dark:focus:bg-slate-800 focus:border-[#0066D6] dark:focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-[#0066D6]/20"
             />
             {mentionState && (
               <MentionAutocomplete
@@ -219,18 +260,21 @@ export function PostComposer({
             )}
           </div>
 
-          {/* Selected Mood, Image, or Video Preview */}
-          {(mood || imageUrl || videoUrl.trim()) && (
+          {/* Selected Mood, Multi-Image, or Video Preview */}
+          {(mood || imageUrls.length > 0 || videoUrl.trim()) && (
             <div className="space-y-2.5">
               {mood && (
-                <div className="flex items-center justify-between text-xs text-slate-600 bg-slate-50 rounded-lg px-3 py-2">
+                <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 rounded-lg px-3 py-2">
                   <span>
-                    Cảm xúc hiện tại: <strong className="text-slate-900">{mood}</strong>
+                    Cảm xúc hiện tại:{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {mood}
+                    </strong>
                   </span>
                   <button
                     type="button"
                     onClick={() => setMood('')}
-                    className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                     aria-label="Xóa cảm xúc"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
@@ -238,21 +282,38 @@ export function PostComposer({
                 </div>
               )}
 
-              {imageUrl && (
-                <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 max-h-64">
-                  <ResolvedImage
-                    src={imageUrl}
-                    alt="Xem trước ảnh bài viết"
-                    className="w-full max-h-64 object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setImageUrl('')}
-                    aria-label="Gỡ ảnh"
-                    className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
+              {imageUrls.length > 0 && (
+                <div
+                  className={`grid gap-2 ${
+                    imageUrls.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                  }`}
+                >
+                  {imageUrls.map((url, idx) => (
+                    <div
+                      key={`${url}_${idx}`}
+                      className={`relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 ${
+                        imageUrls.length === 1
+                          ? 'max-h-64'
+                          : imageUrls.length === 3 && idx === 0
+                            ? 'col-span-2 h-48'
+                            : 'h-40'
+                      }`}
+                    >
+                      <ResolvedImage
+                        src={url}
+                        alt={`Ảnh đính kèm ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeImageAt(idx)}
+                        aria-label={`Gỡ ảnh ${idx + 1}`}
+                        className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-black/85 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -274,57 +335,67 @@ export function PostComposer({
 
           {/* Media Picker Panel */}
           {showMediaPanel && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700">
-                  Tải ảnh từ máy hoặc chọn ảnh mẫu
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Tải tối đa {MAX_IMAGES} ảnh ({imageUrls.length}/{MAX_IMAGES})
                 </span>
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept="image/*"
-                  onChange={handleUploadPhoto}
+                  multiple
+                  onChange={handleUploadPhotos}
                   className="hidden"
                 />
                 <button
                   type="button"
-                  disabled={uploadingImage}
+                  disabled={uploadingImage || imageUrls.length >= MAX_IMAGES}
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[36px] px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  <Upload className="w-3.5 h-3.5 text-[#0066D6]" aria-hidden="true" />
-                  <span>{uploadingImage ? 'Đang tải...' : 'Tải ảnh từ máy'}</span>
+                  <Upload className="w-3.5 h-3.5 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
+                  <span>{uploadingImage ? 'Đang tải...' : 'Chọn nhiều ảnh từ máy'}</span>
                 </button>
               </div>
 
               {uploadError && (
-                <p className="text-xs text-rose-600 font-medium">{uploadError}</p>
+                <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                  {uploadError}
+                </p>
               )}
 
               <div className="grid grid-cols-3 gap-2">
-                {CURATED_GALLERY.map((item) => (
-                  <button
-                    key={item.url}
-                    type="button"
-                    onClick={() => setImageUrl(item.url)}
-                    className="group relative rounded-lg overflow-hidden border border-slate-200 h-16 cursor-pointer"
-                  >
-                    <img
-                      src={item.url}
-                      alt={item.label}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    />
-                  </button>
-                ))}
+                {CURATED_GALLERY.map((item) => {
+                  const selected = imageUrls.includes(item.url);
+                  return (
+                    <button
+                      key={item.url}
+                      type="button"
+                      onClick={() => toggleCuratedImage(item.url)}
+                      className={`group relative rounded-lg overflow-hidden border h-16 cursor-pointer ${
+                        selected
+                          ? 'border-[#0066D6] ring-2 ring-[#0066D6]'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <img
+                        src={item.url}
+                        alt={item.label}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
 
           {/* Video Link Panel */}
           {showVideoPanel && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
-              <label className="block text-xs font-semibold text-slate-700">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3 space-y-2">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                 Dán link video (TikTok, YouTube, YouTube Shorts hoặc link .mp4/.webm)
               </label>
               <input
@@ -333,14 +404,14 @@ export function PostComposer({
                 onChange={(e) => setVideoUrl(e.target.value.slice(0, 500))}
                 placeholder="https://www.tiktok.com/@.../video/... hoặc YouTube"
                 maxLength={500}
-                className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
+                className="w-full min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-[#0066D6] focus:outline-none"
               />
             </div>
           )}
 
           {/* Mood Panel */}
           {showMoodPanel && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3 space-y-2">
               <div className="flex flex-wrap gap-1.5">
                 {MOOD_SUGGESTIONS.map((m) => (
                   <button
@@ -353,7 +424,7 @@ export function PostComposer({
                     className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                       mood === m
                         ? 'bg-[#0066D6] text-white'
-                        : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
                     }`}
                   >
                     {m}
@@ -373,10 +444,10 @@ export function PostComposer({
                   setShowVideoPanel(false);
                   setShowMoodPanel(false);
                 }}
-                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <ImageIcon className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-                <span>Ảnh</span>
+                <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span>Ảnh{imageUrls.length > 0 ? ` (${imageUrls.length})` : ''}</span>
               </button>
 
               <button
@@ -386,18 +457,18 @@ export function PostComposer({
                   setShowMediaPanel(false);
                   setShowMoodPanel(false);
                 }}
-                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Film className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                <Film className="w-4 h-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                 <span>Video</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleInsertAtSymbol}
-                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <AtSign className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+                <AtSign className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                 <span>Gắn thẻ</span>
               </button>
 
@@ -408,7 +479,7 @@ export function PostComposer({
                   setShowMediaPanel(false);
                   setShowVideoPanel(false);
                 }}
-                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Smile className="w-4 h-4 text-amber-500" aria-hidden="true" />
                 <span>Cảm xúc</span>
@@ -418,7 +489,7 @@ export function PostComposer({
                 aria-label="Chủ đề bài viết"
                 value={topic}
                 onChange={(e) => setTopic(e.target.value as PostTopic)}
-                className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-700 focus:border-[#0066D6] focus:outline-none cursor-pointer"
+                className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 focus:border-[#0066D6] focus:outline-none cursor-pointer"
               >
                 {POST_TOPICS.map((t) => (
                   <option key={t} value={t}>
@@ -433,7 +504,7 @@ export function PostComposer({
                 onChange={(e) =>
                   setVisibility(e.target.value as 'public' | 'followers')
                 }
-                className="min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-700 focus:border-[#0066D6] focus:outline-none cursor-pointer"
+                className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 focus:border-[#0066D6] focus:outline-none cursor-pointer"
               >
                 <option value="public">Công khai</option>
                 <option value="followers">Chỉ mình tôi</option>
@@ -443,7 +514,7 @@ export function PostComposer({
             <button
               type="submit"
               disabled={
-                (!text.trim() && !imageUrl && !videoUrl.trim()) ||
+                (!text.trim() && imageUrls.length === 0 && !videoUrl.trim()) ||
                 submitting ||
                 uploadingImage
               }

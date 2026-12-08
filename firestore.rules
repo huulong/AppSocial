@@ -81,6 +81,15 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPresence(data) {
+      return data.uid is string
+        && isValidId(data.uid)
+        && data.isOnline is bool
+        && data.typingInConvId is string
+        && data.typingInConvId.size() <= 140
+        && data.lastActiveAt is timestamp;
+    }
+
     function isValidFollowerEdge(data) {
       return data.followerId is string
         && isValidId(data.followerId)
@@ -118,13 +127,32 @@ service cloud.firestore {
         && data.actorName.size() <= 80
         && data.actorAvatar is string
         && data.actorAvatar.size() <= 500
-        && data.type in ['like', 'comment', 'reply', 'mention', 'follow', 'friend_request', 'friend_accept']
+        && data.type in ['like', 'comment', 'reply', 'mention', 'follow', 'friend_request', 'friend_accept', 'missed_call']
         && data.postId is string
         && data.postId.size() <= 128
         && data.preview is string
         && data.preview.size() <= 140
         && data.read is bool
         && data.createdAt is timestamp;
+    }
+
+    function isValidSharedPostSnapshot(snap) {
+      return snap is map
+        && snap.authorId is string
+        && isValidId(snap.authorId)
+        && snap.authorName is string
+        && snap.authorName.size() >= 1
+        && snap.authorName.size() <= 80
+        && snap.authorHandle is string
+        && snap.authorHandle.size() <= 40
+        && snap.authorAvatar is string
+        && snap.authorAvatar.size() <= 500
+        && snap.text is string
+        && snap.text.size() <= 2000
+        && snap.imageUrl is string
+        && snap.imageUrl.size() <= 500
+        && (!('videoUrl' in snap) || (snap.videoUrl is string && snap.videoUrl.size() <= 500))
+        && snap.topic in ['Cuộc sống', 'Công nghệ', 'Ẩm thực', 'Du lịch', 'Học tập', 'Giải trí'];
     }
 
     function isValidPost(data) {
@@ -140,13 +168,26 @@ service cloud.firestore {
         && data.authorAvatar.size() <= 500
         && data.text is string
         && data.text.size() <= 2000
-        && (data.text.size() >= 1 || data.imageUrl.size() >= 1 || ('videoUrl' in data && data.videoUrl.size() >= 1))
+        && (
+          data.text.size() >= 1
+          || data.imageUrl.size() >= 1
+          || ('imageUrls' in data && data.imageUrls.size() >= 1)
+          || ('videoUrl' in data && data.videoUrl.size() >= 1)
+          || ('sharedPostId' in data && data.sharedPostId.size() >= 1)
+        )
         && data.topic in ['Cuộc sống', 'Công nghệ', 'Ẩm thực', 'Du lịch', 'Học tập', 'Giải trí']
         && data.mood is string
         && data.mood.size() <= 40
         && data.imageUrl is string
         && data.imageUrl.size() <= 500
+        && (!('imageUrls' in data) || (
+          data.imageUrls is list
+          && data.imageUrls.size() <= 4
+          && (data.imageUrls.size() == 0 || (data.imageUrls[0] is string && data.imageUrls[0].size() <= 500))
+        ))
         && (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 500))
+        && (!('sharedPostId' in data) || (data.sharedPostId is string && data.sharedPostId.size() <= 128))
+        && (!('sharedPost' in data) || isValidSharedPostSnapshot(data.sharedPost))
         && data.visibility in ['public', 'followers']
         && data.likesCount is int
         && data.likesCount >= 0
@@ -214,7 +255,7 @@ service cloud.firestore {
       return data.ownerId is string
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && data.kind in ['avatar', 'cover', 'story', 'post']
+        && data.kind in ['avatar', 'cover', 'story', 'post', 'chat']
         && data.dataUrl is string
         && data.dataUrl.size() >= 20
         && data.dataUrl.size() <= 260000
@@ -281,8 +322,54 @@ service cloud.firestore {
         && data.senderName.size() >= 1
         && data.senderName.size() <= 80
         && data.text is string
-        && data.text.size() >= 1
         && data.text.size() <= 1000
+        && (data.text.size() >= 1 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 1))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && (!('msgType' in data) || data.msgType in ['text', 'image', 'call_ended', 'call_missed', 'call_declined'])
+        && (!('callDurationSec' in data) || (data.callDurationSec is int && data.callDurationSec >= 0))
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 10))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroupChat(data) {
+      return data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.creatorId is string
+        && isValidId(data.creatorId)
+        && data.memberIds is list
+        && data.memberIds.size() >= 1
+        && data.memberIds.size() <= 30
+        && data.memberNames is map
+        && data.memberNames.size() <= 30
+        && data.memberAvatars is map
+        && data.memberAvatars.size() <= 30
+        && data.lastMessage is string
+        && data.lastMessage.size() <= 500
+        && data.lastSenderId is string
+        && data.lastSenderId.size() <= 128
+        && data.lastSenderName is string
+        && data.lastSenderName.size() <= 80
+        && (!('seenBy' in data) || (data.seenBy is map && data.seenBy.size() <= 30))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGroupMessage(data) {
+      return data.senderId is string
+        && isValidId(data.senderId)
+        && data.senderId == request.auth.uid
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 80
+        && data.senderAvatar is string
+        && data.senderAvatar.size() <= 500
+        && data.text is string
+        && data.text.size() <= 1000
+        && (data.text.size() >= 1 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 1))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && (!('msgType' in data) || data.msgType in ['text', 'image'])
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 30))
         && data.createdAt is timestamp;
     }
 
@@ -366,6 +453,28 @@ service cloud.firestore {
     }
 
     // ===== COLLECTION RULES =====
+
+    // Real-time online & typing presence (no PII)
+    match /presence/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && existing().uid is string;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && incoming().keys().hasAll(['uid', 'isOnline', 'typingInConvId', 'lastActiveAt'])
+        && incoming().keys().hasOnly(['uid', 'isOnline', 'typingInConvId', 'lastActiveAt'])
+        && isValidPresence(incoming())
+        && incoming().uid == userId
+        && incoming().lastActiveAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && isValidPresence(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'typingInConvId', 'lastActiveAt'])
+        && incoming().uid == existing().uid
+        && incoming().lastActiveAt == request.time;
+      allow delete: if false;
+    }
 
     // Uploaded compressed media assets (immutable, single-read cached by clients)
     match /media/{mediaId} {
@@ -595,15 +704,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          // Action 1: Owner updates profile details
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'handle', 'bio', 'location', 'work', 'avatarUrl', 'coverUrl', 'updatedAt'
           ])) ||
-          // Action 2: Owner updates own followingCount or postsCount
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'followingCount', 'postsCount', 'updatedAt'
           ])) ||
-          // Action 3: Atomic follow / unfollow updates followersCount by +/- 1
           (request.auth.uid != userId
             && incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])
             && (
@@ -655,7 +761,8 @@ service cloud.firestore {
         ])
         && incoming().keys().hasOnly([
           'authorId', 'authorName', 'authorHandle', 'authorAvatar', 'text',
-          'topic', 'mood', 'imageUrl', 'videoUrl', 'visibility', 'likesCount',
+          'topic', 'mood', 'imageUrl', 'imageUrls', 'videoUrl',
+          'sharedPostId', 'sharedPost', 'visibility', 'likesCount',
           'commentsCount', 'createdAt', 'updatedAt'
         ])
         && isValidPost(incoming())
@@ -672,15 +779,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          // Action 1: Author edits post content
           (existing().authorId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'text', 'topic', 'mood', 'imageUrl', 'videoUrl', 'visibility', 'updatedAt'
+              'text', 'topic', 'mood', 'imageUrl', 'imageUrls', 'videoUrl', 'visibility', 'updatedAt'
             ])) ||
-          // Action 2: Reaction toggle syncs likesCount by +/- 1
           (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
             && (incoming().likesCount == existing().likesCount + 1 || incoming().likesCount == existing().likesCount - 1)) ||
-          // Action 3: Comment add/delete syncs commentsCount by +/- 1
           (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
             && (incoming().commentsCount == existing().commentsCount + 1 || incoming().commentsCount == existing().commentsCount - 1))
         );
@@ -842,10 +946,93 @@ service cloud.firestore {
           && isVerified()
           && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(convId)).data.participants
           && incoming().keys().hasAll(['senderId', 'senderName', 'text', 'createdAt'])
-          && incoming().keys().hasOnly(['senderId', 'senderName', 'text', 'createdAt'])
+          && incoming().keys().hasOnly(['senderId', 'senderName', 'text', 'imageUrl', 'msgType', 'callDurationSec', 'reactions', 'createdAt'])
           && isValidDirectMessage(incoming())
           && incoming().createdAt == request.time;
-        allow update, delete: if false;
+        allow update: if isValidId(convId)
+          && isValidId(messageId)
+          && isVerified()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+          && incoming().reactions is map
+          && incoming().reactions.size() <= 10
+          && incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+          && (!(request.auth.uid in incoming().reactions) || incoming().reactions[request.auth.uid] in ['like', 'love', 'haha', 'wow']);
+        allow delete: if false;
+      }
+    }
+
+    // Group Chat Rooms (Master Gate on memberIds)
+    match /groupChats/{groupId} {
+      allow get: if isValidId(groupId) && isSignedIn() && request.auth.uid in existing().memberIds;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberIds;
+      allow create: if isValidId(groupId)
+        && isVerified()
+        && incoming().keys().hasAll([
+          'name', 'creatorId', 'memberIds', 'memberNames', 'memberAvatars',
+          'lastMessage', 'lastSenderId', 'lastSenderName', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'name', 'creatorId', 'memberIds', 'memberNames', 'memberAvatars',
+          'lastMessage', 'lastSenderId', 'lastSenderName', 'seenBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidGroupChat(incoming())
+        && incoming().creatorId == request.auth.uid
+        && request.auth.uid in incoming().memberIds
+        && incoming().memberIds.size() >= 2
+        && incoming().lastSenderId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(groupId)
+        && isVerified()
+        && request.auth.uid in existing().memberIds
+        && isValidGroupChat(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'lastSenderName', 'updatedAt'])
+            && incoming().lastSenderId == request.auth.uid
+            && incoming().updatedAt == request.time) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['seenBy'])
+            && incoming().seenBy is map
+            && incoming().seenBy.diff(existing().get('seenBy', {})).affectedKeys().hasOnly([request.auth.uid])
+            && incoming().seenBy[request.auth.uid] == request.time) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'memberIds', 'memberNames', 'memberAvatars',
+            'lastMessage', 'lastSenderId', 'lastSenderName', 'updatedAt'
+          ])
+            && incoming().lastSenderId == request.auth.uid
+            && incoming().updatedAt == request.time)
+        );
+      allow delete: if isValidId(groupId)
+        && isVerified()
+        && (existing().creatorId == request.auth.uid || isAdmin());
+
+      match /messages/{messageId} {
+        allow get: if isValidId(groupId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds;
+        allow list: if isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds;
+        allow create: if isValidId(groupId)
+          && isValidId(messageId)
+          && isVerified()
+          && request.auth.uid in getAfter(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds
+          && incoming().keys().hasAll(['senderId', 'senderName', 'senderAvatar', 'text', 'createdAt'])
+          && incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatar', 'text', 'imageUrl', 'msgType', 'reactions', 'createdAt'])
+          && isValidGroupMessage(incoming())
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(groupId)
+          && isValidId(messageId)
+          && isVerified()
+          && request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+          && incoming().reactions is map
+          && incoming().reactions.size() <= 30
+          && incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+          && (!(request.auth.uid in incoming().reactions) || incoming().reactions[request.auth.uid] in ['like', 'love', 'haha', 'wow']);
+        allow delete: if false;
       }
     }
 

@@ -99,7 +99,7 @@ export function StoriesStrip({
     <>
       <section
         aria-label="Khoảnh khắc"
-        className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4"
+        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-3.5 sm:p-4"
       >
         <div className="flex items-center gap-3 overflow-x-auto pb-1">
           {/* Add Story Card */}
@@ -109,12 +109,12 @@ export function StoriesStrip({
               setUploadError('');
               setCreating(true);
             }}
-            className="w-[104px] h-[148px] rounded-2xl border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 transition-colors shrink-0 flex flex-col items-center justify-center gap-2.5 p-3 cursor-pointer"
+            className="w-[104px] h-[148px] rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 flex flex-col items-center justify-center gap-2.5 p-3 cursor-pointer"
           >
             <span className="w-10 h-10 rounded-full bg-[#0066D6] text-white flex items-center justify-center">
               <Plus className="w-5 h-5" aria-hidden="true" />
             </span>
-            <span className="text-xs font-semibold text-slate-800 text-center leading-snug">
+            <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 text-center leading-snug">
               Đăng khoảnh khắc
             </span>
           </button>
@@ -170,18 +170,18 @@ export function StoriesStrip({
           role="dialog"
           aria-modal="true"
           aria-label="Tạo khoảnh khắc"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 border border-slate-200 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 space-y-4 border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-base text-slate-900">
+              <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
                 Chia sẻ khoảnh khắc nhanh
               </h3>
               <button
                 type="button"
                 onClick={() => setCreating(false)}
                 aria-label="Đóng"
-                className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -241,16 +241,16 @@ export function StoriesStrip({
                   type="button"
                   disabled={uploadingImage}
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs sm:text-sm font-semibold text-slate-800 inline-flex items-center gap-2 cursor-pointer"
+                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-2 cursor-pointer"
                 >
                   {uploadingImage ? (
                     <>
-                      <Upload className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+                      <Upload className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                       <span>Đang xử lý ảnh...</span>
                     </>
                   ) : (
                     <>
-                      <ImageIcon className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                      <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                       <span>{storyImageUrl ? 'Đổi ảnh khác' : 'Chọn ảnh từ máy'}</span>
                     </>
                   )}
@@ -266,26 +266,28 @@ export function StoriesStrip({
                         onClick={() => setStoryTheme(t.id)}
                         className={`w-7 h-7 rounded-full bg-gradient-to-br ${t.bgClass} cursor-pointer ${
                           storyTheme === t.id
-                            ? 'ring-2 ring-offset-2 ring-[#0066D6]'
+                            ? 'ring-2 ring-offset-2 ring-[#0066D6] dark:ring-offset-slate-900'
                             : 'opacity-80 hover:opacity-100'
                         }`}
                       />
                     ))}
-                  <span className="text-xs text-slate-500 tabular-nums ml-1">
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums ml-1">
                     {storyText.length}/280
                   </span>
                 </div>
               </div>
 
               {uploadError && (
-                <p className="text-xs text-rose-600 font-medium">{uploadError}</p>
+                <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                  {uploadError}
+                </p>
               )}
 
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setCreating(false)}
-                  className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Hủy
                 </button>

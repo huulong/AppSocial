@@ -92,6 +92,18 @@ export interface PublicProfile {
   updatedAt?: Timestamp;
 }
 
+export interface SharedPostSnapshot {
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar: string;
+  text: string;
+  imageUrl: string;
+  imageUrls?: string[];
+  videoUrl?: string;
+  topic: PostTopic;
+}
+
 export interface Post {
   id: string;
   authorId: string;
@@ -102,7 +114,10 @@ export interface Post {
   topic: PostTopic;
   mood: string;
   imageUrl: string;
+  imageUrls?: string[];
   videoUrl?: string;
+  sharedPostId?: string;
+  sharedPost?: SharedPostSnapshot;
   visibility: 'public' | 'followers';
   likesCount: number;
   commentsCount: number;
@@ -149,7 +164,8 @@ export type NotificationType =
   | 'mention'
   | 'follow'
   | 'friend_request'
-  | 'friend_accept';
+  | 'friend_accept'
+  | 'missed_call';
 
 export interface NotificationItem {
   id: string;
@@ -179,6 +195,13 @@ export interface FriendRequest {
   updatedAt?: Timestamp;
 }
 
+export interface PresenceRecord {
+  uid: string;
+  isOnline: boolean;
+  typingInConvId: string;
+  lastActiveAt?: Timestamp;
+}
+
 export interface Conversation {
   id: string;
   participants: string[];
@@ -198,11 +221,49 @@ export interface Conversation {
   updatedAt?: Timestamp;
 }
 
+export type ChatMessageType =
+  | 'text'
+  | 'image'
+  | 'call_ended'
+  | 'call_missed'
+  | 'call_declined';
+
 export interface DirectMessage {
   id: string;
   senderId: string;
   senderName: string;
   text: string;
+  imageUrl?: string;
+  msgType?: ChatMessageType;
+  callDurationSec?: number;
+  reactions?: Record<string, ReactionType>;
+  createdAt?: Timestamp;
+}
+
+export interface GroupChat {
+  id: string;
+  name: string;
+  creatorId: string;
+  memberIds: string[];
+  memberNames: Record<string, string>;
+  memberAvatars: Record<string, string>;
+  lastMessage: string;
+  lastSenderId: string;
+  lastSenderName: string;
+  seenBy?: Record<string, Timestamp>;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface GroupMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar: string;
+  text: string;
+  imageUrl?: string;
+  msgType?: 'text' | 'image';
+  reactions?: Record<string, ReactionType>;
   createdAt?: Timestamp;
 }
 
@@ -256,6 +317,33 @@ export function formatTimeAgo(ts?: Timestamp | null): string {
   if (diff < 3600) return `${Math.floor(diff / 60)} phút trước`;
   if (diff < 86400) return `${Math.floor(diff / 3600)} giờ trước`;
   return `${Math.floor(diff / 86400)} ngày trước`;
+}
+
+export function isPresenceOnline(presence?: PresenceRecord | null): boolean {
+  if (!presence || !presence.isOnline) return false;
+  const lastMs = presence.lastActiveAt?.toMillis?.() ?? 0;
+  if (!lastMs) return false;
+  return Date.now() - lastMs < 95_000;
+}
+
+export function formatLastSeenLabel(presence?: PresenceRecord | null): string {
+  if (!presence) return '';
+  if (isPresenceOnline(presence)) return 'Đang hoạt động';
+  if (!presence.lastActiveAt) return '';
+  return `Hoạt động ${formatTimeAgo(presence.lastActiveAt).toLowerCase()}`;
+}
+
+export function getPostImages(post: {
+  imageUrl?: string;
+  imageUrls?: string[];
+}): string[] {
+  if (Array.isArray(post.imageUrls) && post.imageUrls.length > 0) {
+    return post.imageUrls.filter((u) => typeof u === 'string' && u.trim().length > 0);
+  }
+  if (post.imageUrl && post.imageUrl.trim().length > 0) {
+    return [post.imageUrl];
+  }
+  return [];
 }
 
 export function getInitials(name: string): string {

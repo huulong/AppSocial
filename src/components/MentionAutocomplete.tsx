@@ -35,11 +35,11 @@ export function MentionAutocomplete({
     <div
       role="listbox"
       aria-label="Gợi ý gắn thẻ người dùng"
-      className={`absolute left-0 right-0 sm:w-72 z-30 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 max-h-56 overflow-y-auto ${
+      className={`absolute left-0 right-0 sm:w-72 z-30 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-lg py-1.5 max-h-56 overflow-y-auto ${
         position === 'top' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
       }`}
     >
-      <div className="px-3 py-1 text-[11px] font-semibold text-slate-400">
+      <div className="px-3 py-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
         Gắn thẻ thành viên
       </div>
       {matches.map((p) => (
@@ -50,14 +50,14 @@ export function MentionAutocomplete({
             e.preventDefault();
             onSelect(p);
           }}
-          className="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-slate-50 text-left cursor-pointer"
+          className="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-left cursor-pointer"
         >
           <Avatar src={p.avatarUrl} name={p.displayName} size="sm" />
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-900 truncate">
+            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
               {p.displayName}
             </div>
-            <div className="text-[11px] text-slate-500 truncate">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
               @{p.handle}
             </div>
           </div>

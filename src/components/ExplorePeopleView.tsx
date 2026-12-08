@@ -197,11 +197,11 @@ export function ExplorePeopleView({
       {incomingRequests.length > 0 && (
         <section
           aria-label="Lời mời kết bạn"
-          className="bg-white rounded-2xl border border-[#0066D6]/25 p-4 sm:p-5 space-y-3"
+          className="bg-white dark:bg-slate-900 rounded-2xl border border-[#0066D6]/25 dark:border-sky-500/30 p-4 sm:p-5 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
               <span>Lời mời kết bạn ({incomingRequests.length})</span>
             </h2>
           </div>
@@ -210,7 +210,7 @@ export function ExplorePeopleView({
             {incomingRequests.map((req) => (
               <div
                 key={req.id}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3"
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 p-3.5 flex items-center justify-between gap-3"
               >
                 <button
                   type="button"
@@ -223,10 +223,10 @@ export function ExplorePeopleView({
                     size="md"
                   />
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm text-slate-900 truncate">
+                    <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                       {req.fromName}
                     </div>
-                    <div className="text-xs text-slate-500">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       Muốn kết bạn với bạn
                     </div>
                   </div>
@@ -261,7 +261,7 @@ export function ExplorePeopleView({
                       }
                     }}
                     aria-label="Từ chối lời mời"
-                    className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 flex items-center justify-center cursor-pointer"
+                    className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -273,24 +273,24 @@ export function ExplorePeopleView({
       )}
 
       {/* Search & Tabs Header */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
         <div>
-          <h1 className="font-display text-xl font-bold text-slate-900">
+          <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
             Bạn bè & Cộng đồng
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <p className="text-sm text-slate-600 dark:text-slate-300 mt-0.5">
             Kết bạn, theo dõi thành viên và trò chuyện trực tiếp.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-fit">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-fit">
           <button
             type="button"
             onClick={() => setTab('all')}
             className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
               tab === 'all'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             Tất cả ({Math.max(0, profiles.length - 1)})
@@ -300,8 +300,8 @@ export function ExplorePeopleView({
             onClick={() => setTab('friends')}
             className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
               tab === 'friends'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             Bạn bè ({friendIds.size})
@@ -311,8 +311,8 @@ export function ExplorePeopleView({
             onClick={() => setTab('sent')}
             className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
               tab === 'sent'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             Đã gửi lời mời ({outgoingIds.size})
@@ -329,13 +329,13 @@ export function ExplorePeopleView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm theo tên, @handle hoặc khu vực..."
-            className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0066D6] focus:outline-none"
+            className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-800 focus:border-[#0066D6] focus:outline-none"
           />
         </div>
       </div>
 
       {filteredProfiles.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-sm text-slate-600">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center text-sm text-slate-600 dark:text-slate-400">
           {tab === 'friends'
             ? 'Bạn chưa kết bạn với ai. Hãy gửi lời mời kết bạn cho thành viên bạn quen!'
             : tab === 'sent'
@@ -355,7 +355,7 @@ export function ExplorePeopleView({
             return (
               <div
                 key={person.uid}
-                className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col justify-between gap-4"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-3">
                   <button
@@ -369,28 +369,34 @@ export function ExplorePeopleView({
                       size="lg"
                     />
                     <div className="min-w-0">
-                      <div className="font-display font-bold text-base text-slate-900 group-hover:text-[#0066D6] transition-colors truncate">
+                      <div className="font-display font-bold text-base text-slate-900 dark:text-slate-100 group-hover:text-[#0066D6] dark:group-hover:text-sky-400 transition-colors truncate">
                         {person.displayName}
                       </div>
-                      <div className="text-xs text-slate-500 truncate">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         @{person.handle}
                       </div>
                     </div>
                   </button>
 
                   {person.bio && (
-                    <p className="text-sm text-slate-700 leading-relaxed line-clamp-2">
+                    <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed line-clamp-2">
                       {person.bio}
                     </p>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span className="tabular-nums">
-                      <strong className="text-slate-900">{person.followersCount}</strong> người theo dõi
+                      <strong className="text-slate-900 dark:text-slate-100">
+                        {person.followersCount}
+                      </strong>{' '}
+                      người theo dõi
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">
-                      <strong className="text-slate-900">{person.postsCount}</strong> bài viết
+                      <strong className="text-slate-900 dark:text-slate-100">
+                        {person.postsCount}
+                      </strong>{' '}
+                      bài viết
                     </span>
                     {person.location && (
                       <>
@@ -404,18 +410,18 @@ export function ExplorePeopleView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <button
                     type="button"
                     disabled={friendBusyId === person.uid}
                     onClick={() => handleFriendAction(person)}
                     className={`flex-1 min-h-[42px] rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       relation === 'friends'
-                        ? 'bg-emerald-50 text-emerald-700 hover:bg-rose-50 hover:text-rose-700'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 dark:hover:text-rose-400'
                         : relation === 'incoming'
                           ? 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
                           : relation === 'outgoing'
-                            ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                             : 'bg-[#0066D6] text-white hover:bg-[#0055B8]'
                     }`}
                   >
@@ -449,8 +455,8 @@ export function ExplorePeopleView({
                     title={isFollowing ? 'Bỏ theo dõi' : 'Theo dõi'}
                     className={`min-h-[42px] px-3 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       isFollowing
-                        ? 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                        ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                     }`}
                   >
                     {isFollowing ? (
@@ -467,7 +473,7 @@ export function ExplorePeopleView({
                     type="button"
                     onClick={() => onStartChat(person)}
                     aria-label={`Nhắn tin với ${person.displayName}`}
-                    className="min-h-[42px] px-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <MessageSquare className="w-4 h-4" aria-hidden="true" />
                     <span className="hidden sm:inline">Nhắn tin</span>

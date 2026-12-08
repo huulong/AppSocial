@@ -224,7 +224,7 @@ function YouTubeVideo({
   return (
     <div
       ref={containerRef}
-      className={`rounded-xl overflow-hidden border border-slate-200/80 bg-black ${
+      className={`rounded-xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-black ${
         isShorts ? 'max-w-[300px] mx-auto aspect-[9/16]' : 'w-full aspect-video'
       }`}
     >
@@ -319,7 +319,7 @@ function TikTokVideo({
 
   return (
     <div ref={containerRef} className="space-y-2">
-      <div className="max-w-[340px] mx-auto rounded-xl overflow-hidden border border-slate-200/80 bg-black aspect-[9/16]">
+      <div className="max-w-[340px] mx-auto rounded-xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-black aspect-[9/16]">
         <iframe
           ref={iframeRef}
           src={`https://www.tiktok.com/player/v1/${videoId}?autoplay=0&loop=1&controls=1&progress_bar=1&play_button=1&volume_control=1&fullscreen_button=1&music_info=1&description=1`}
@@ -335,7 +335,7 @@ function TikTokVideo({
           href={originalUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-xs font-medium text-slate-500 hover:text-[#0066D6] inline-flex items-center gap-1"
+          className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#0066D6] dark:hover:text-sky-400 inline-flex items-center gap-1"
         >
           <span>Mở trên TikTok</span>
           <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -394,7 +394,7 @@ function DirectHtmlVideo({
   return (
     <div
       ref={containerRef}
-      className="rounded-xl overflow-hidden border border-slate-200/80 bg-black"
+      className="rounded-xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-black"
     >
       <video
         ref={videoRef}
@@ -451,16 +451,16 @@ export function VideoPlayer({ url, autoPlayInView = true }: VideoPlayerProps) {
     }
 
     return (
-      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+          <span className="w-9 h-9 rounded-lg bg-slate-900 dark:bg-slate-700 text-white flex items-center justify-center shrink-0">
             <Film className="w-4 h-4" aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-slate-900">
+            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Video TikTok đính kèm
             </div>
-            <div className="text-xs text-slate-500 truncate">
+            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
               Link rút gọn TikTok (dán link đầy đủ có /video/... để phát trực tiếp)
             </div>
           </div>
@@ -469,7 +469,7 @@ export function VideoPlayer({ url, autoPlayInView = true }: VideoPlayerProps) {
           href={tiktok.originalUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          className="min-h-[38px] px-3.5 rounded-lg bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 dark:hover:bg-slate-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
         >
           <span>Xem trên TikTok</span>
           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -480,16 +480,16 @@ export function VideoPlayer({ url, autoPlayInView = true }: VideoPlayerProps) {
 
   if (videoFailed) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-slate-100 p-4 flex items-center justify-between gap-3 text-xs text-slate-600">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 p-4 flex items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-300">
         <div className="flex items-center gap-2 min-w-0">
-          <Film className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+          <Film className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
           <span className="truncate">Không phát trực tiếp được liên kết video này</span>
         </div>
         <a
           href={trimmed}
           target="_blank"
           rel="noopener noreferrer"
-          className="shrink-0 font-semibold text-[#0066D6] hover:underline inline-flex items-center gap-1"
+          className="shrink-0 font-semibold text-[#0066D6] dark:text-sky-400 hover:underline inline-flex items-center gap-1"
         >
           <span>Mở liên kết</span>
           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />

@@ -100,7 +100,7 @@ export function MentionText({
               e.stopPropagation();
               onSelectProfile(targetUid);
             }}
-            className="text-[#0066D6] font-semibold hover:underline cursor-pointer inline"
+            className="text-[#0066D6] dark:text-sky-400 font-semibold hover:underline cursor-pointer inline"
           >
             {displaySlice}
           </button>

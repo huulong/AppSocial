@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   AlertCircle,
@@ -22,7 +23,12 @@ import {
   Volume2,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { CallMode, CallSession, PublicProfile } from '../types/social';
+import {
+  CallMode,
+  CallSession,
+  ChatMessageType,
+  PublicProfile,
+} from '../types/social';
 import {
   playCallConnectedTone,
   playCallEndedTone,
@@ -117,16 +123,116 @@ export function CallOverlay({
   const remoteDescSetRef = useRef<boolean>(false);
   const acceptingRef = useRef<boolean>(false);
   const playedConnectedToneRef = useRef<boolean>(false);
+  const loggedResultRef = useRef<boolean>(false);
   const unmountedRef = useRef<boolean>(false);
 
   const mode: CallMode =
     outgoingTarget?.mode || incomingCall?.mode || 'audio';
+  const peerId = outgoingTarget
+    ? outgoingTarget.target.uid
+    : incomingCall?.callerId || '';
   const peerName = outgoingTarget
     ? outgoingTarget.target.displayName
     : incomingCall?.callerName || 'Thành viên';
   const peerAvatar = outgoingTarget
     ? outgoingTarget.target.avatarUrl
     : incomingCall?.callerAvatar || '';
+
+  const logCallToConversation = async (
+    resultType: Extract<
+      ChatMessageType,
+      'call_ended' | 'call_missed' | 'call_declined'
+    >,
+    finalDurationSec: number
+  ) => {
+    if (loggedResultRef.current || !peerId || peerId === currentUser.uid) {
+      return;
+    }
+    loggedResultRef.current = true;
+
+    const convId = [currentUser.uid, peerId].sort().join('_');
+    const convRef = doc(db, 'conversations', convId);
+    const msgId = `callmsg_${Date.now()}_${currentUser.uid.slice(0, 5)}`;
+    const msgRef = doc(db, 'conversations', convId, 'messages', msgId);
+    const callLabel = mode === 'video' ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
+
+    let summaryText = `${callLabel} đã kết thúc`;
+    if (resultType === 'call_missed') {
+      summaryText = `${callLabel} nhỡ`;
+    } else if (resultType === 'call_declined') {
+      summaryText = `${callLabel} bị từ chối`;
+    } else if (finalDurationSec > 0) {
+      summaryText = `${callLabel} · ${formatDuration(finalDurationSec)}`;
+    }
+
+    try {
+      const convSnap = await getDoc(convRef);
+      const batch = writeBatch(db);
+
+      if (!convSnap.exists()) {
+        const sortedIds = [currentUser.uid, peerId].sort();
+        const isCurrentA = sortedIds[0] === currentUser.uid;
+        batch.set(convRef, {
+          participants: sortedIds,
+          participantAId: sortedIds[0],
+          participantBId: sortedIds[1],
+          participantAName: (isCurrentA
+            ? currentUser.displayName
+            : peerName
+          ).slice(0, 80),
+          participantBName: (isCurrentA
+            ? peerName
+            : currentUser.displayName
+          ).slice(0, 80),
+          participantAAvatar: (isCurrentA
+            ? currentUser.avatarUrl
+            : peerAvatar
+          ).slice(0, 500),
+          participantBAvatar: (isCurrentA
+            ? peerAvatar
+            : currentUser.avatarUrl
+          ).slice(0, 500),
+          lastMessage: summaryText.slice(0, 500),
+          lastSenderId: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(convRef, {
+          lastMessage: summaryText.slice(0, 500),
+          lastSenderId: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(msgRef, {
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName.slice(0, 80),
+        text: summaryText.slice(0, 1000),
+        msgType: resultType,
+        callDurationSec: Math.max(0, Math.round(finalDurationSec)),
+        createdAt: serverTimestamp(),
+      });
+
+      if (resultType === 'call_missed') {
+        const notifId = `n_${Date.now()}_mc_${currentUser.uid.slice(0, 4)}`;
+        batch.set(doc(db, 'users', peerId, 'notifications', notifId), {
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName.slice(0, 80),
+          actorAvatar: currentUser.avatarUrl.slice(0, 500),
+          type: 'missed_call',
+          postId: '',
+          preview: summaryText.slice(0, 140),
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+    } catch {
+      // Never block call close UI if call log fails concurrently
+    }
+  };
 
   const attachAndPlayRemoteMedia = () => {
     const stream = remoteStreamRef.current;
@@ -388,7 +494,6 @@ export function CallOverlay({
         pc.addTransceiver('video', { direction: 'recvonly' });
       }
     } else {
-      // Allow receiving audio/video even if this side has no mic/camera
       pc.addTransceiver('audio', { direction: 'recvonly' });
       if (requestedMode === 'video') {
         pc.addTransceiver('video', { direction: 'recvonly' });
@@ -463,6 +568,7 @@ export function CallOverlay({
     let cancelled = false;
     callDocCreatedRef.current = false;
     remoteDescSetRef.current = false;
+    loggedResultRef.current = false;
     addedCandidateIdsRef.current.clear();
     pendingCandidatesRef.current = [];
     queuedOutgoingCandidatesRef.current = [];
@@ -511,7 +617,6 @@ export function CallOverlay({
           updatedAt: serverTimestamp(),
         });
         callDocCreatedRef.current = true;
-        // Start listening to calleeCandidates ONLY AFTER calls/{newCallId} exists in Firestore
         subscribePeerCandidates(newCallId, 'caller', pc);
         await flushQueuedOutgoingCandidates(newCallId);
       } catch (error) {
@@ -579,7 +684,6 @@ export function CallOverlay({
         cleanupMediaAndRtc();
         onClose();
       } else if (data.status === 'connected' && !acceptingRef.current) {
-        // Call was already answered on another tab/device
         cleanupMediaAndRtc();
         onClose();
       }
@@ -594,6 +698,7 @@ export function CallOverlay({
     unlockAudio();
     callDocCreatedRef.current = true;
     remoteDescSetRef.current = false;
+    loggedResultRef.current = false;
     addedCandidateIdsRef.current.clear();
     pendingCandidatesRef.current = [];
     setMediaConnected(false);
@@ -674,6 +779,7 @@ export function CallOverlay({
     if (!incomingCall) return;
     unlockAudio();
     playCallEndedTone();
+    cleanupMediaAndRtc();
     try {
       await updateDoc(doc(db, 'calls', incomingCall.id), {
         status: 'declined',
@@ -682,14 +788,18 @@ export function CallOverlay({
     } catch {
       // Ignore if already ended
     }
-    cleanupMediaAndRtc();
+    await logCallToConversation('call_declined', 0);
     onClose();
   };
 
   const handleHangUp = async () => {
     const activeId = callId || incomingCall?.id;
+    const isMissedByCallee = Boolean(outgoingTarget && phase === 'ringing_out');
+    const capturedDuration = durationSec;
+
     playCallEndedTone();
     cleanupMediaAndRtc();
+
     if (activeId) {
       try {
         await updateDoc(doc(db, 'calls', activeId), {
@@ -700,6 +810,11 @@ export function CallOverlay({
         // Ignore if already closed
       }
     }
+
+    await logCallToConversation(
+      isMissedByCallee ? 'call_missed' : 'call_ended',
+      capturedDuration
+    );
     onClose();
   };
 
@@ -733,8 +848,8 @@ export function CallOverlay({
         aria-label="Cuộc gọi đến"
         className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
       >
-        <div className="bg-white rounded-3xl max-w-sm w-full p-6 text-center space-y-5 border border-slate-200 shadow-xl">
-          <div className="mx-auto w-14 h-14 rounded-2xl bg-[#0066D6]/10 text-[#0066D6] flex items-center justify-center animate-pulse">
+        <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-6 text-center space-y-5 border border-slate-200 dark:border-slate-700 shadow-xl">
+          <div className="mx-auto w-14 h-14 rounded-2xl bg-[#0066D6]/10 dark:bg-sky-500/20 text-[#0066D6] dark:text-sky-400 flex items-center justify-center animate-pulse">
             {incomingCall.mode === 'video' ? (
               <Video className="w-7 h-7" aria-hidden="true" />
             ) : (
@@ -748,10 +863,10 @@ export function CallOverlay({
               name={incomingCall.callerName}
               size="xl"
             />
-            <h2 className="font-display text-xl font-bold text-slate-900 mt-1">
+            <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100 mt-1">
               {incomingCall.callerName}
             </h2>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-600 dark:text-slate-400">
               {incomingCall.mode === 'video'
                 ? 'Đang gọi video cho bạn...'
                 : 'Đang gọi thoại cho bạn...'}

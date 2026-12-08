@@ -47,6 +47,18 @@
         "updatedAt"
       ]
     },
+    "PresenceRecord": {
+      "title": "PresenceRecord",
+      "description": "Real-time user online and typing status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isOnline": { "type": "boolean" },
+        "typingInConvId": { "type": "string", "maxLength": 140 },
+        "lastActiveAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "isOnline", "typingInConvId", "lastActiveAt"]
+    },
     "FollowerEdge": {
       "title": "FollowerEdge",
       "description": "Follower relationship edge stored under target user's public profile.",
@@ -83,13 +95,16 @@
     },
     "Notification": {
       "title": "Notification",
-      "description": "Social notification for likes, comments, or new followers.",
+      "description": "Social notification for likes, comments, missed calls, or new followers.",
       "type": "object",
       "properties": {
         "actorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "actorAvatar": { "type": "string", "maxLength": 500 },
-        "type": { "type": "string", "enum": ["like", "comment", "reply", "mention", "follow", "friend_request", "friend_accept"] },
+        "type": {
+          "type": "string",
+          "enum": ["like", "comment", "reply", "mention", "follow", "friend_request", "friend_accept", "missed_call"]
+        },
         "postId": { "type": "string", "maxLength": 128 },
         "preview": { "type": "string", "maxLength": 140 },
         "read": { "type": "boolean" },
@@ -99,21 +114,24 @@
     },
     "Post": {
       "title": "Post",
-      "description": "Social feed post.",
+      "description": "Social feed post supporting multiple images and reposts.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "authorHandle": { "type": "string", "minLength": 2, "maxLength": 40 },
         "authorAvatar": { "type": "string", "maxLength": 500 },
-        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "text": { "type": "string", "maxLength": 2000 },
         "topic": {
           "type": "string",
           "enum": ["Cuộc sống", "Công nghệ", "Ẩm thực", "Du lịch", "Học tập", "Giải trí"]
         },
         "mood": { "type": "string", "maxLength": 40 },
         "imageUrl": { "type": "string", "maxLength": 500 },
+        "imageUrls": { "type": "array" },
         "videoUrl": { "type": "string", "maxLength": 500 },
+        "sharedPostId": { "type": "string", "maxLength": 128 },
+        "sharedPost": { "type": "object" },
         "visibility": { "type": "string", "enum": ["public", "followers"] },
         "likesCount": { "type": "integer" },
         "commentsCount": { "type": "integer" },
@@ -218,15 +236,68 @@
     },
     "DirectMessage": {
       "title": "DirectMessage",
-      "description": "Message inside a direct conversation.",
+      "description": "Message, image, or call log inside a direct conversation.",
       "type": "object",
       "properties": {
         "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "text": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "msgType": {
+          "type": "string",
+          "enum": ["text", "image", "call_ended", "call_missed", "call_declined"]
+        },
+        "callDurationSec": { "type": "integer" },
+        "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderId", "senderName", "text", "createdAt"]
+    },
+    "GroupChat": {
+      "title": "GroupChat",
+      "description": "Multi-member group chat room.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberIds": { "type": "array" },
+        "memberNames": { "type": "object" },
+        "memberAvatars": { "type": "object" },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "lastSenderName": { "type": "string", "maxLength": 80 },
+        "seenBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "creatorId",
+        "memberIds",
+        "memberNames",
+        "memberAvatars",
+        "lastMessage",
+        "lastSenderId",
+        "lastSenderName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Message inside a group chat.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderAvatar": { "type": "string", "maxLength": 500 },
+        "text": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "msgType": { "type": "string", "enum": ["text", "image"] },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "senderAvatar", "text", "createdAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",
@@ -324,7 +395,7 @@
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "kind": { "type": "string", "enum": ["avatar", "cover", "story", "post"] },
+        "kind": { "type": "string", "enum": ["avatar", "cover", "story", "post", "chat"] },
         "dataUrl": { "type": "string", "minLength": 10, "maxLength": 260000 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -369,6 +440,10 @@
       "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Public user profiles displayed across feed and explore"
     },
+    "/presence/{userId}": {
+      "schema": { "$ref": "#/entities/PresenceRecord" },
+      "description": "Real-time user online and typing presence"
+    },
     "/publicProfiles/{userId}/followers/{followerId}": {
       "schema": { "$ref": "#/entities/FollowerEdge" },
       "description": "Followers of a user"
@@ -408,6 +483,14 @@
     "/conversations/{convId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DirectMessage" },
       "description": "Messages in a conversation"
+    },
+    "/groupChats/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupChat" },
+      "description": "Multi-member group chat rooms"
+    },
+    "/groupChats/{groupId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Messages in a group chat room"
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
