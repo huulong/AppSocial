@@ -1,0 +1,1137 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  Bell,
+  Compass,
+  Globe,
+  Home,
+  LogOut,
+  MessageSquare,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  User as UserIcon,
+} from 'lucide-react';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { AuthGate } from './components/AuthGate';
+import { Avatar } from './components/Avatar';
+import { CallOverlay } from './components/CallOverlay';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExplorePeopleView } from './components/ExplorePeopleView';
+import { MessagesView } from './components/MessagesView';
+import { NotificationsView } from './components/NotificationsView';
+import { OperatorPanelView } from './components/OperatorPanelView';
+import { PostCard } from './components/PostCard';
+import { PostComposer } from './components/PostComposer';
+import { ProfileView } from './components/ProfileView';
+import { StoriesStrip } from './components/StoriesStrip';
+import {
+  APP_OPERATOR,
+  AdminRecord,
+  CallMode,
+  CallSession,
+  ContentReport,
+  CURATED_GALLERY,
+  DEFAULT_COVER_IMAGE,
+  makeSafeHandle,
+  NavTab,
+  NotificationItem,
+  POST_TOPICS,
+  Post,
+  PostTopic,
+  PublicProfile,
+  Story,
+} from './types/social';
+
+function SocialAppContent() {
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [currentUserProfile, setCurrentUserProfile] =
+    useState<PublicProfile | null>(null);
+
+  const [activeTab, setActiveTab] = useState<NavTab>('feed');
+  const [selectedProfileUid, setSelectedProfileUid] = useState<string | null>(
+    null
+  );
+  const [chatTarget, setChatTarget] = useState<PublicProfile | null>(null);
+
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [stories, setStories] = useState<Story[]>([]);
+  const [profiles, setProfiles] = useState<PublicProfile[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
+  const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
+  const [hasAdminDoc, setHasAdminDoc] = useState(false);
+  const [reports, setReports] = useState<ContentReport[]>([]);
+  const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [outgoingCall, setOutgoingCall] = useState<{
+    target: PublicProfile;
+    mode: CallMode;
+  } | null>(null);
+  const [incomingCall, setIncomingCall] = useState<CallSession | null>(null);
+
+  const [feedMode, setFeedMode] = useState<'all' | 'following' | 'saved'>('all');
+  const [topicFilter, setTopicFilter] = useState<PostTopic | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [seedingSample, setSeedingSample] = useState(false);
+
+  const isBootstrappedOperator = Boolean(
+    firebaseUser?.email === APP_OPERATOR.email && firebaseUser?.emailVerified
+  );
+  const isOperator = isBootstrappedOperator || hasAdminDoc;
+
+  // 1. Auth Readiness & Profile Bootstrap
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setCurrentUserProfile(null);
+        setHasAdminDoc(false);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const isPrimaryOp =
+          user.email === APP_OPERATOR.email && user.emailVerified;
+        const privRef = doc(db, 'users', user.uid);
+        const pubRef = doc(db, 'publicProfiles', user.uid);
+        const adminRef = doc(db, 'admins', user.uid);
+        const [privSnap, pubSnap, adminSnap] = await Promise.all([
+          getDoc(privRef),
+          getDoc(pubRef),
+          getDoc(adminRef),
+        ]);
+
+        setHasAdminDoc(adminSnap.exists());
+
+        if (!privSnap.exists() || !pubSnap.exists() || (isPrimaryOp && !adminSnap.exists())) {
+          const displayName = (
+            isPrimaryOp
+              ? APP_OPERATOR.name
+              : user.displayName || user.email?.split('@')[0] || 'Thành viên mới'
+          ).slice(0, 80);
+          const batch = writeBatch(db);
+
+          if (!privSnap.exists()) {
+            batch.set(privRef, {
+              uid: user.uid,
+              email: (user.email || 'user@socialapp.vn').slice(0, 254),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (!pubSnap.exists()) {
+            batch.set(pubRef, {
+              uid: user.uid,
+              displayName,
+              handle: makeSafeHandle(displayName, user.uid),
+              bio: isPrimaryOp
+                ? `${APP_OPERATOR.role} tại SocialApp.`
+                : 'Chào mọi người! Mình vừa tham gia SocialApp.',
+              location: 'Việt Nam',
+              work: isPrimaryOp ? APP_OPERATOR.role : '',
+              avatarUrl: (user.photoURL || '').slice(0, 500),
+              coverUrl: DEFAULT_COVER_IMAGE,
+              followersCount: 0,
+              followingCount: 0,
+              postsCount: 0,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          if (isPrimaryOp && !adminSnap.exists()) {
+            batch.set(adminRef, {
+              uid: user.uid,
+              displayName: APP_OPERATOR.name,
+              role: 'operator',
+              assignedBy: user.uid,
+              createdAt: serverTimestamp(),
+            });
+          }
+
+          await batch.commit();
+          if (isPrimaryOp) setHasAdminDoc(true);
+        }
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.WRITE,
+          `publicProfiles/${user.uid}`
+        );
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return unsubscribe;
+  }, []);
+
+  const uid = firebaseUser?.uid || null;
+
+  // 2. Subscribe to own public profile + public posts + stories + profiles + notifications
+  useEffect(() => {
+    if (!authReady || !uid) return;
+
+    const unsubMyProfile = onSnapshot(
+      doc(db, 'publicProfiles', uid),
+      (snap) => {
+        if (snap.exists()) {
+          setCurrentUserProfile(snap.data() as PublicProfile);
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, `publicProfiles/${uid}`);
+      }
+    );
+
+    let publicPostsCache: Post[] = [];
+    let myPostsCache: Post[] = [];
+    const mergeAndSetPosts = () => {
+      const map = new Map<string, Post>();
+      [...publicPostsCache, ...myPostsCache].forEach((p) => map.set(p.id, p));
+      const merged = Array.from(map.values());
+      merged.sort((a, b) => {
+        const ta = a.createdAt?.toMillis?.() ?? 0;
+        const tb = b.createdAt?.toMillis?.() ?? 0;
+        return tb - ta;
+      });
+      setPosts(merged);
+    };
+
+    const unsubPublicPosts = onSnapshot(
+      query(collection(db, 'posts'), where('visibility', '==', 'public'), limit(50)),
+      (snap) => {
+        publicPostsCache = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Post, 'id'>),
+        }));
+        mergeAndSetPosts();
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'posts');
+      }
+    );
+
+    const unsubMyPosts = onSnapshot(
+      query(collection(db, 'posts'), where('authorId', '==', uid), limit(30)),
+      (snap) => {
+        myPostsCache = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Post, 'id'>),
+        }));
+        mergeAndSetPosts();
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'posts');
+      }
+    );
+
+    const unsubStories = onSnapshot(
+      query(collection(db, 'stories'), where('visibility', '==', 'public'), limit(25)),
+      (snap) => {
+        const list: Story[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Story, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = a.createdAt?.toMillis?.() ?? 0;
+          const tb = b.createdAt?.toMillis?.() ?? 0;
+          return tb - ta;
+        });
+        setStories(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'stories');
+      }
+    );
+
+    const unsubProfiles = onSnapshot(
+      query(
+        collection(db, 'publicProfiles'),
+        where('followersCount', '>=', 0),
+        limit(40)
+      ),
+      (snap) => {
+        const list: PublicProfile[] = snap.docs.map(
+          (d) => d.data() as PublicProfile
+        );
+        setProfiles(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'publicProfiles');
+      }
+    );
+
+    const unsubNotifs = onSnapshot(
+      query(collection(db, 'users', uid, 'notifications'), limit(30)),
+      (snap) => {
+        const list: NotificationItem[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<NotificationItem, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = a.createdAt?.toMillis?.() ?? 0;
+          const tb = b.createdAt?.toMillis?.() ?? 0;
+          return tb - ta;
+        });
+        setNotifications(list);
+      },
+      (error) => {
+        handleFirestoreError(
+          error,
+          OperationType.LIST,
+          `users/${uid}/notifications`
+        );
+      }
+    );
+
+    // One-time load for following & bookmarks + live updates
+    const unsubFollowing = onSnapshot(
+      query(collection(db, 'users', uid, 'following'), limit(100)),
+      (snap) => {
+        setFollowingIds(new Set(snap.docs.map((d) => d.id)));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, `users/${uid}/following`);
+      }
+    );
+
+    getDocs(query(collection(db, 'users', uid, 'bookmarks'), limit(100)))
+      .then((snap) => {
+        setBookmarkedIds(new Set(snap.docs.map((d) => d.id)));
+      })
+      .catch((error) => {
+        handleFirestoreError(error, OperationType.LIST, `users/${uid}/bookmarks`);
+      });
+
+    return () => {
+      unsubMyProfile();
+      unsubPublicPosts();
+      unsubMyPosts();
+      unsubStories();
+      unsubProfiles();
+      unsubNotifs();
+      unsubFollowing();
+    };
+  }, [authReady, uid]);
+
+  // 3. Operator listeners (only active when user is Phung Huu Long or appointed moderator)
+  useEffect(() => {
+    if (!authReady || !uid || !isOperator) {
+      setReports([]);
+      setAdmins([]);
+      return;
+    }
+
+    const unsubReports = onSnapshot(
+      query(collection(db, 'reports'), limit(50)),
+      (snap) => {
+        const list: ContentReport[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ContentReport, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = a.createdAt?.toMillis?.() ?? 0;
+          const tb = b.createdAt?.toMillis?.() ?? 0;
+          return tb - ta;
+        });
+        setReports(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'reports');
+      }
+    );
+
+    const unsubAdmins = onSnapshot(
+      query(collection(db, 'admins'), limit(30)),
+      (snap) => {
+        setAdmins(snap.docs.map((d) => d.data() as AdminRecord));
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'admins');
+      }
+    );
+
+    return () => {
+      unsubReports();
+      unsubAdmins();
+    };
+  }, [authReady, uid, isOperator]);
+
+  // 4. Listen for incoming audio/video calls addressed to current user
+  useEffect(() => {
+    if (!authReady || !uid) {
+      setIncomingCall(null);
+      return;
+    }
+
+    const q = query(
+      collection(db, 'calls'),
+      where('participants', 'array-contains', uid),
+      limit(10)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const ringing = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<CallSession, 'id'>) }))
+          .find((c) => c.calleeId === uid && c.status === 'ringing');
+        setIncomingCall((prev) => {
+          if (outgoingCall) return null;
+          if (ringing) return ringing;
+          if (prev && prev.status === 'ringing') return null;
+          return prev;
+        });
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'calls');
+      }
+    );
+
+    return unsub;
+  }, [authReady, uid, outgoingCall]);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const filteredFeedPosts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return posts.filter((post) => {
+      if (feedMode === 'following') {
+        const isSelfOrFollowed =
+          post.authorId === uid || followingIds.has(post.authorId);
+        if (!isSelfOrFollowed) return false;
+      }
+      if (feedMode === 'saved' && !bookmarkedIds.has(post.id)) {
+        return false;
+      }
+      if (topicFilter !== 'all' && post.topic !== topicFilter) {
+        return false;
+      }
+      if (q) {
+        const matchText = post.text.toLowerCase().includes(q);
+        const matchAuthor = post.authorName.toLowerCase().includes(q);
+        const matchTopic = post.topic.toLowerCase().includes(q);
+        if (!matchText && !matchAuthor && !matchTopic) return false;
+      }
+      return true;
+    });
+  }, [posts, feedMode, topicFilter, searchQuery, uid, followingIds, bookmarkedIds]);
+
+  const handleBookmarkChanged = (postId: string, saved: boolean) => {
+    setBookmarkedIds((prev) => {
+      const next = new Set(prev);
+      if (saved) next.add(postId);
+      else next.delete(postId);
+      return next;
+    });
+  };
+
+  const handleSeedSampleContent = async () => {
+    if (!currentUserProfile || seedingSample) return;
+    setSeedingSample(true);
+    const now = Date.now();
+    try {
+      const batch = writeBatch(db);
+      const samplePosts: {
+        id: string;
+        text: string;
+        topic: PostTopic;
+        mood: string;
+        imageUrl: string;
+      }[] = [
+        {
+          id: `sample_${now}_1`,
+          text: 'Sáng cuối tuần làm ly cà phê sữa đá và đọc vài trang sách, thấy cuộc sống chậm lại thật dễ chịu.',
+          topic: 'Ẩm thực',
+          mood: 'Thư giãn',
+          imageUrl: CURATED_GALLERY[0].url,
+        },
+        {
+          id: `sample_${now}_2`,
+          text: 'Vừa hoàn thiện giao diện mới cho dự án web cá nhân. Cảm giác code chạy mượt từ đầu đến cuối đúng là rất đã!',
+          topic: 'Công nghệ',
+          mood: 'Hào hứng',
+          imageUrl: CURATED_GALLERY[1].url,
+        },
+        {
+          id: `sample_${now}_3`,
+          text: 'Hoàng hôn bên sông Sài Gòn hôm nay đẹp rực rỡ. Cuối tuần mọi người có kế hoạch đi đâu chưa?',
+          topic: 'Du lịch',
+          mood: 'Vui vẻ',
+          imageUrl: CURATED_GALLERY[2].url,
+        },
+      ];
+
+      samplePosts.forEach((sp) => {
+        batch.set(doc(db, 'posts', sp.id), {
+          authorId: currentUserProfile.uid,
+          authorName: currentUserProfile.displayName.slice(0, 80),
+          authorHandle: currentUserProfile.handle.slice(0, 40),
+          authorAvatar: currentUserProfile.avatarUrl.slice(0, 500),
+          text: sp.text,
+          topic: sp.topic,
+          mood: sp.mood,
+          imageUrl: sp.imageUrl,
+          visibility: 'public',
+          likesCount: 0,
+          commentsCount: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+
+      batch.set(doc(db, 'stories', `st_${now}_sample`), {
+        authorId: currentUserProfile.uid,
+        authorName: currentUserProfile.displayName.slice(0, 80),
+        authorAvatar: currentUserProfile.avatarUrl.slice(0, 500),
+        text: 'Chúc mọi người một ngày thật nhiều năng lượng tích cực!',
+        theme: 'sunset',
+        visibility: 'public',
+        createdAt: serverTimestamp(),
+      });
+
+      batch.update(doc(db, 'publicProfiles', currentUserProfile.uid), {
+        postsCount: increment(samplePosts.length),
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'posts');
+    } finally {
+      setSeedingSample(false);
+    }
+  };
+
+  const openProfile = (targetUid: string) => {
+    setSelectedProfileUid(targetUid);
+    setActiveTab('profile');
+  };
+
+  const openChatWith = (target: PublicProfile) => {
+    setChatTarget(target);
+    setActiveTab('messages');
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#f0f2f5] flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-600">
+          Đang tải SocialApp...
+        </div>
+      </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return <AuthGate />;
+  }
+
+  if (!currentUserProfile) {
+    return (
+      <div className="min-h-screen bg-[#f0f2f5] flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-600">
+          Đang khởi tạo hồ sơ của bạn...
+        </div>
+      </div>
+    );
+  }
+
+  const viewedProfile =
+    profiles.find((p) => p.uid === selectedProfileUid) || currentUserProfile;
+
+  return (
+    <div className="min-h-screen bg-[#f0f2f5] text-slate-900 pb-20 md:pb-10">
+      {/* Desktop & Mobile Top Navigation (3-zone contract) */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand wordmark */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('feed')}
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span className="w-8 h-8 rounded-lg bg-[#0066D6] text-white flex items-center justify-center">
+              <Globe className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span className="font-display text-lg font-bold tracking-tight text-slate-900">
+              SocialApp
+            </span>
+          </button>
+
+          {/* Zone 2: Single-line navigation links */}
+          <nav
+            aria-label="Điều hướng chính"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('feed')}
+              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeTab === 'feed'
+                  ? 'text-[#0066D6] font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Bảng tin
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('explore')}
+              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeTab === 'explore'
+                  ? 'text-[#0066D6] font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Khám phá
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('messages')}
+              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeTab === 'messages'
+                  ? 'text-[#0066D6] font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Tin nhắn
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('notifications')}
+              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                activeTab === 'notifications'
+                  ? 'text-[#0066D6] font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>Thông báo</span>
+              {unreadNotifCount > 0 && (
+                <span className="text-xs font-bold text-rose-600 tabular-nums">
+                  ({unreadNotifCount})
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => openProfile(currentUserProfile.uid)}
+              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeTab === 'profile' &&
+                selectedProfileUid === currentUserProfile.uid
+                  ? 'text-[#0066D6] font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Trang cá nhân
+            </button>
+            {isOperator && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('operator')}
+                className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                  activeTab === 'operator'
+                    ? 'text-[#0066D6] font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span>Điều hành</span>
+              </button>
+            )}
+          </nav>
+
+          {/* Zone 3: Primary user action */}
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-medium text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              <span>Đăng xuất</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7">
+        {activeTab === 'feed' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Desktop Left Sidebar */}
+            <aside className="hidden lg:block lg:col-span-4 space-y-4 sticky top-20">
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-4">
+                <button
+                  type="button"
+                  onClick={() => openProfile(currentUserProfile.uid)}
+                  className="flex items-center gap-3.5 w-full text-left group cursor-pointer"
+                >
+                  <Avatar
+                    src={currentUserProfile.avatarUrl}
+                    name={currentUserProfile.displayName}
+                    size="lg"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-display font-bold text-base text-slate-900 group-hover:text-[#0066D6] transition-colors truncate">
+                      {currentUserProfile.displayName}
+                    </div>
+                    <div className="text-xs text-slate-500 truncate">
+                      @{currentUserProfile.handle}
+                    </div>
+                  </div>
+                </button>
+
+                {currentUserProfile.bio && (
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    {currentUserProfile.bio}
+                  </p>
+                )}
+
+                <div className="pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
+                  <div>
+                    <div className="font-bold text-base text-slate-900 tabular-nums">
+                      {currentUserProfile.postsCount}
+                    </div>
+                    <div className="text-xs text-slate-500">Bài viết</div>
+                  </div>
+                  <div>
+                    <div className="font-bold text-base text-slate-900 tabular-nums">
+                      {currentUserProfile.followersCount}
+                    </div>
+                    <div className="text-xs text-slate-500">Theo dõi</div>
+                  </div>
+                  <div>
+                    <div className="font-bold text-base text-slate-900 tabular-nums">
+                      {currentUserProfile.followingCount}
+                    </div>
+                    <div className="text-xs text-slate-500">Đang theo</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Community List */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display font-bold text-sm text-slate-900">
+                    Thành viên nổi bật
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('explore')}
+                    className="text-xs font-semibold text-[#0066D6] hover:underline cursor-pointer"
+                  >
+                    Xem tất cả
+                  </button>
+                </div>
+
+                {profiles.filter((p) => p.uid !== currentUserProfile.uid)
+                  .length === 0 ? (
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Mời bạn bè đăng nhập bằng Google để kết nối và trò chuyện cùng nhau.
+                  </p>
+                ) : (
+                  <ul className="space-y-2.5">
+                    {profiles
+                      .filter((p) => p.uid !== currentUserProfile.uid)
+                      .slice(0, 4)
+                      .map((person) => (
+                        <li key={person.uid}>
+                          <button
+                            type="button"
+                            onClick={() => openProfile(person.uid)}
+                            className="w-full flex items-center gap-3 text-left hover:bg-slate-50 p-1.5 -mx-1.5 rounded-xl transition-colors cursor-pointer"
+                          >
+                            <Avatar
+                              src={person.avatarUrl}
+                              name={person.displayName}
+                              size="sm"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-semibold text-slate-900 truncate">
+                                {person.displayName}
+                              </div>
+                              <div className="text-xs text-slate-500 truncate">
+                                @{person.handle}
+                              </div>
+                            </div>
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
+
+              {posts.length === 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-3">
+                  <div className="font-display font-bold text-sm text-slate-900">
+                    Khởi đầu nhanh
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Tạo nhanh 3 bài viết mẫu kèm hình ảnh và 1 khoảnh khắc để trải nghiệm đầy đủ bảng tin.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleSeedSampleContent}
+                    disabled={seedingSample}
+                    className="w-full min-h-[42px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {seedingSample ? 'Đang tạo...' : 'Tạo bài viết mẫu'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {/* App Operator Attribution */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                  <ShieldCheck className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+                  <span>{APP_OPERATOR.role}</span>
+                </div>
+                <div className="font-display font-bold text-sm text-slate-900">
+                  {APP_OPERATOR.name}
+                </div>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Phụ trách quản trị, kiểm duyệt nội dung và vận hành cộng đồng SocialApp.
+                </p>
+                {isOperator && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('operator')}
+                    className="w-full min-h-[40px] rounded-xl bg-[#0066D6]/10 hover:bg-[#0066D6]/15 text-[#0066D6] text-xs font-semibold cursor-pointer"
+                  >
+                    Mở trung tâm điều hành
+                  </button>
+                )}
+              </div>
+            </aside>
+
+            {/* Feed Stream */}
+            <section
+              aria-label="Bảng tin"
+              className="lg:col-span-8 space-y-4 min-w-0"
+            >
+              <StoriesStrip
+                stories={stories}
+                currentUser={currentUserProfile}
+                isOperator={isOperator}
+              />
+
+              <PostComposer currentUser={currentUserProfile} />
+
+              {/* Search & Feed Filter Controls */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={() => setFeedMode('all')}
+                      className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                        feedMode === 'all'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Tất cả
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFeedMode('following')}
+                      className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                        feedMode === 'following'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Đang theo dõi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFeedMode('saved')}
+                      className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                        feedMode === 'saved'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Đã lưu
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-1 sm:max-w-xs">
+                    <div className="relative flex-1">
+                      <Search
+                        className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Tìm bài viết..."
+                        className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-[#0066D6] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Topic Filter Bar */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setTopicFilter('all')}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                      topicFilter === 'all'
+                        ? 'bg-[#0066D6] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Mọi chủ đề
+                  </button>
+                  {POST_TOPICS.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTopicFilter(t)}
+                      className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                        topicFilter === t
+                          ? 'bg-[#0066D6] text-white'
+                          : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Posts Feed */}
+              {filteredFeedPosts.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center space-y-3">
+                  <p className="text-sm text-slate-600">
+                    {posts.length === 0
+                      ? 'Bảng tin chưa có bài viết nào. Hãy đăng bài đầu tiên hoặc tạo bộ bài viết mẫu!'
+                      : 'Không có bài viết nào phù hợp với bộ lọc hiện tại.'}
+                  </p>
+                  {posts.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSeedSampleContent}
+                      disabled={seedingSample}
+                      className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0066D6] text-white text-sm font-semibold hover:bg-[#0055B8] inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                      <span>
+                        {seedingSample ? 'Đang tạo...' : 'Tạo bài viết mẫu'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {filteredFeedPosts.map((post) => (
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      currentUser={currentUserProfile}
+                      isBookmarked={bookmarkedIds.has(post.id)}
+                      isOperator={isOperator}
+                      onSelectAuthor={openProfile}
+                      onBookmarkChanged={handleBookmarkChanged}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'explore' && (
+          <ExplorePeopleView
+            currentUser={currentUserProfile}
+            profiles={profiles}
+            followingIds={followingIds}
+            onSelectProfile={openProfile}
+            onStartChat={openChatWith}
+          />
+        )}
+
+        {activeTab === 'messages' && (
+          <MessagesView
+            currentUser={currentUserProfile}
+            profiles={profiles}
+            initialTargetUser={chatTarget}
+            onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
+          />
+        )}
+
+        {activeTab === 'notifications' && (
+          <NotificationsView
+            uid={currentUserProfile.uid}
+            notifications={notifications}
+            onNavigateProfile={openProfile}
+            onNavigateFeed={() => setActiveTab('feed')}
+          />
+        )}
+
+        {activeTab === 'profile' && (
+          <ProfileView
+            profile={viewedProfile}
+            currentUser={currentUserProfile}
+            posts={posts}
+            bookmarkedIds={bookmarkedIds}
+            followingIds={followingIds}
+            isOperator={isOperator}
+            onSelectAuthor={openProfile}
+            onBookmarkChanged={handleBookmarkChanged}
+            onStartChat={openChatWith}
+            onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
+          />
+        )}
+
+        {activeTab === 'operator' && isOperator && (
+          <OperatorPanelView
+            currentUser={currentUserProfile}
+            profiles={profiles}
+            posts={posts}
+            stories={stories}
+            reports={reports}
+            admins={admins}
+            onSelectProfile={openProfile}
+          />
+        )}
+
+        <footer className="mt-8 pt-4 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <span>SocialApp</span>
+          <span>
+            {APP_OPERATOR.role}: <strong className="font-semibold text-slate-700">{APP_OPERATOR.name}</strong>
+          </span>
+        </footer>
+      </main>
+
+      {(outgoingCall || incomingCall) && (
+        <CallOverlay
+          currentUser={currentUserProfile}
+          outgoingTarget={outgoingCall}
+          incomingCall={outgoingCall ? null : incomingCall}
+          onClose={() => {
+            setOutgoingCall(null);
+            setIncomingCall(null);
+          }}
+        />
+      )}
+
+      {/* Mobile Bottom Thumb-Zone Navigation Bar (<= 15% mobile height) */}
+      <nav
+        aria-label="Thanh điều hướng di động"
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 grid h-14 ${
+          isOperator ? 'grid-cols-6' : 'grid-cols-5'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('feed')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'feed' ? 'text-[#0066D6]' : 'text-slate-500'
+          }`}
+        >
+          <Home className="w-5 h-5" aria-hidden="true" />
+          <span className="text-[10px] font-medium">Bảng tin</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('explore')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'explore' ? 'text-[#0066D6]' : 'text-slate-500'
+          }`}
+        >
+          <Compass className="w-5 h-5" aria-hidden="true" />
+          <span className="text-[10px] font-medium">Khám phá</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('messages')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'messages' ? 'text-[#0066D6]' : 'text-slate-500'
+          }`}
+        >
+          <MessageSquare className="w-5 h-5" aria-hidden="true" />
+          <span className="text-[10px] font-medium">Tin nhắn</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('notifications')}
+          className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'notifications' ? 'text-[#0066D6]' : 'text-slate-500'
+          }`}
+        >
+          <Bell className="w-5 h-5" aria-hidden="true" />
+          <span className="text-[10px] font-medium">
+            Thông báo{unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openProfile(currentUserProfile.uid)}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'profile' ? 'text-[#0066D6]' : 'text-slate-500'
+          }`}
+        >
+          <UserIcon className="w-5 h-5" aria-hidden="true" />
+          <span className="text-[10px] font-medium">Hồ sơ</span>
+        </button>
+
+        {isOperator && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('operator')}
+            className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+              activeTab === 'operator' ? 'text-[#0066D6]' : 'text-slate-500'
+            }`}
+          >
+            <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+            <span className="text-[10px] font-medium">Điều hành</span>
+          </button>
+        )}
+      </nav>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <SocialAppContent />
+    </ErrorBoundary>
+  );
+}

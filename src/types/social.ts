@@ -1,0 +1,240 @@
+import type { Timestamp } from 'firebase/firestore';
+
+export type PostTopic =
+  | 'Cuộc sống'
+  | 'Công nghệ'
+  | 'Ẩm thực'
+  | 'Du lịch'
+  | 'Học tập'
+  | 'Giải trí';
+
+export type ReactionType = 'like' | 'love' | 'haha' | 'wow';
+export type StoryTheme = 'ocean' | 'sunset' | 'forest' | 'plum' | 'slate';
+export type NavTab =
+  | 'feed'
+  | 'explore'
+  | 'messages'
+  | 'notifications'
+  | 'profile'
+  | 'operator';
+
+export const APP_OPERATOR = {
+  name: 'Phùng Hữu Long',
+  role: 'Người điều hành ứng dụng',
+  email: 'longanhminh9@gmail.com',
+} as const;
+
+export const POST_TOPICS: PostTopic[] = [
+  'Cuộc sống',
+  'Công nghệ',
+  'Ẩm thực',
+  'Du lịch',
+  'Học tập',
+  'Giải trí',
+];
+
+export const REACTION_OPTIONS: {
+  type: ReactionType;
+  emoji: string;
+  label: string;
+}[] = [
+  { type: 'like', emoji: '👍', label: 'Thích' },
+  { type: 'love', emoji: '❤️', label: 'Yêu thích' },
+  { type: 'haha', emoji: '😂', label: 'Haha' },
+  { type: 'wow', emoji: '😮', label: 'Wow' },
+];
+
+export const STORY_THEMES: {
+  id: StoryTheme;
+  label: string;
+  bgClass: string;
+}[] = [
+  { id: 'ocean', label: 'Xanh biển', bgClass: 'from-sky-600 to-blue-700' },
+  { id: 'sunset', label: 'Hoàng hôn', bgClass: 'from-orange-500 to-rose-600' },
+  { id: 'forest', label: 'Rừng xanh', bgClass: 'from-emerald-600 to-teal-700' },
+  { id: 'plum', label: 'Tím mận', bgClass: 'from-indigo-600 to-violet-700' },
+  { id: 'slate', label: 'Than chì', bgClass: 'from-slate-700 to-slate-900' },
+];
+
+export const DEFAULT_COVER_IMAGE =
+  '/src/assets/images/profile_cover_saigon_1796720743046.jpg';
+
+export const CURATED_GALLERY = [
+  {
+    label: 'Cà phê sáng Sài Gòn',
+    url: '/src/assets/images/post_coffee_morning_1796720743956.jpg',
+  },
+  {
+    label: 'Góc làm việc lập trình',
+    url: '/src/assets/images/post_workspace_desk_1796720744300.jpg',
+  },
+  {
+    label: 'Hoàng hôn sông Sài Gòn',
+    url: '/src/assets/images/profile_cover_saigon_1796720743046.jpg',
+  },
+];
+
+export interface PublicProfile {
+  uid: string;
+  displayName: string;
+  handle: string;
+  bio: string;
+  location: string;
+  work: string;
+  avatarUrl: string;
+  coverUrl: string;
+  followersCount: number;
+  followingCount: number;
+  postsCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface Post {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  authorAvatar: string;
+  text: string;
+  topic: PostTopic;
+  mood: string;
+  imageUrl: string;
+  visibility: 'public' | 'followers';
+  likesCount: number;
+  commentsCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PostReaction {
+  userId: string;
+  userName: string;
+  type: ReactionType;
+  createdAt?: Timestamp;
+}
+
+export interface PostComment {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar: string;
+  text: string;
+  createdAt?: Timestamp;
+}
+
+export interface Story {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar: string;
+  text: string;
+  theme: StoryTheme;
+  visibility: 'public';
+  createdAt?: Timestamp;
+}
+
+export interface NotificationItem {
+  id: string;
+  actorId: string;
+  actorName: string;
+  actorAvatar: string;
+  type: 'like' | 'comment' | 'follow';
+  postId: string;
+  preview: string;
+  read: boolean;
+  createdAt?: Timestamp;
+}
+
+export interface Conversation {
+  id: string;
+  participants: string[];
+  participantAId: string;
+  participantBId: string;
+  participantAName: string;
+  participantBName: string;
+  participantAAvatar: string;
+  participantBAvatar: string;
+  lastMessage: string;
+  lastSenderId: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface DirectMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  createdAt?: Timestamp;
+}
+
+export interface AdminRecord {
+  uid: string;
+  displayName: string;
+  role: 'operator' | 'moderator';
+  assignedBy: string;
+  createdAt?: Timestamp;
+}
+
+export interface ContentReport {
+  id: string;
+  postId: string;
+  postPreview: string;
+  postAuthorId: string;
+  postAuthorName: string;
+  reporterId: string;
+  reporterName: string;
+  reason: string;
+  status: 'pending' | 'resolved' | 'dismissed';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type CallMode = 'audio' | 'video';
+export type CallStatus = 'ringing' | 'connected' | 'ended' | 'declined';
+
+export interface CallSession {
+  id: string;
+  callerId: string;
+  callerName: string;
+  callerAvatar: string;
+  calleeId: string;
+  calleeName: string;
+  calleeAvatar: string;
+  participants: string[];
+  mode: CallMode;
+  status: CallStatus;
+  offerSdp: string;
+  answerSdp: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function formatTimeAgo(ts?: Timestamp | null): string {
+  if (!ts) return 'Vừa xong';
+  const dateMs = typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now();
+  const diff = Math.max(0, Math.floor((Date.now() - dateMs) / 1000));
+  if (diff < 60) return 'Vừa xong';
+  if (diff < 3600) return `${Math.floor(diff / 60)} phút trước`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} giờ trước`;
+  return `${Math.floor(diff / 86400)} ngày trước`;
+}
+
+export function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (!parts[0]) return '?';
+  if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
+  return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+}
+
+export function makeSafeHandle(name: string, uid: string): string {
+  const normalized = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const prefix = normalized.slice(0, 18) || 'user';
+  const suffix = uid.slice(0, 5).toLowerCase().replace(/[^a-z0-9]/g, '0');
+  return `${prefix}_${suffix}`.slice(0, 40);
+}

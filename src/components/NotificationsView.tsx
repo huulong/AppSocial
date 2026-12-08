@@ -1,0 +1,163 @@
+import React from 'react';
+import { doc, updateDoc, writeBatch } from 'firebase/firestore';
+import { Bell, CheckCheck, Heart, MessageCircle, UserPlus } from 'lucide-react';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { formatTimeAgo, NotificationItem } from '../types/social';
+import { Avatar } from './Avatar';
+
+interface NotificationsViewProps {
+  uid: string;
+  notifications: NotificationItem[];
+  onNavigateProfile: (actorId: string) => void;
+  onNavigateFeed: () => void;
+}
+
+export function NotificationsView({
+  uid,
+  notifications,
+  onNavigateProfile,
+  onNavigateFeed,
+}: NotificationsViewProps) {
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const handleMarkRead = async (notif: NotificationItem) => {
+    if (!notif.read) {
+      try {
+        await updateDoc(doc(db, 'users', uid, 'notifications', notif.id), {
+          read: true,
+        });
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.UPDATE,
+          `users/${uid}/notifications/${notif.id}`
+        );
+      }
+    }
+
+    if (notif.type === 'follow') {
+      onNavigateProfile(notif.actorId);
+    } else {
+      onNavigateFeed();
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    const unread = notifications.filter((n) => !n.read);
+    if (unread.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      unread.forEach((n) => {
+        batch.update(doc(db, 'users', uid, 'notifications', n.id), {
+          read: true,
+        });
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `users/${uid}/notifications`
+      );
+    }
+  };
+
+  const renderActionLabel = (n: NotificationItem) => {
+    if (n.type === 'like') return 'đã bày tỏ cảm xúc với bài viết của bạn';
+    if (n.type === 'comment') return 'đã bình luận về bài viết của bạn';
+    return 'đã bắt đầu theo dõi bạn';
+  };
+
+  const renderIcon = (type: NotificationItem['type']) => {
+    if (type === 'like') {
+      return <Heart className="w-4 h-4 text-rose-500" aria-hidden="true" />;
+    }
+    if (type === 'comment') {
+      return (
+        <MessageCircle className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+      );
+    }
+    return <UserPlus className="w-4 h-4 text-emerald-600" aria-hidden="true" />;
+  };
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+      <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-xl font-bold text-slate-900">
+            Thông báo
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+            {unreadCount > 0
+              ? `${unreadCount} thông báo chưa đọc`
+              : 'Bạn đã xem tất cả thông báo'}
+          </p>
+        </div>
+
+        {unreadCount > 0 && (
+          <button
+            type="button"
+            onClick={handleMarkAllRead}
+            className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs sm:text-sm font-medium text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <CheckCheck className="w-4 h-4" aria-hidden="true" />
+            <span>Đánh dấu đã đọc</span>
+          </button>
+        )}
+      </div>
+
+      {notifications.length === 0 ? (
+        <div className="p-12 text-center space-y-2">
+          <Bell className="w-8 h-8 text-slate-300 mx-auto" aria-hidden="true" />
+          <p className="text-sm text-slate-600">
+            Chưa có thông báo mới nào.
+          </p>
+        </div>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {notifications.map((notif) => (
+            <li key={notif.id}>
+              <button
+                type="button"
+                onClick={() => handleMarkRead(notif)}
+                className={`w-full p-4 flex items-start gap-3.5 text-left transition-colors cursor-pointer ${
+                  notif.read
+                    ? 'hover:bg-slate-50'
+                    : 'bg-[#0066D6]/5 hover:bg-[#0066D6]/10'
+                }`}
+              >
+                <Avatar
+                  src={notif.actorAvatar}
+                  name={notif.actorName}
+                  size="md"
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm text-slate-800 leading-snug">
+                    <strong className="font-semibold text-slate-900">
+                      {notif.actorName}
+                    </strong>{' '}
+                    {renderActionLabel(notif)}
+                  </p>
+                  {notif.preview && (
+                    <p className="text-xs text-slate-500 mt-1 line-clamp-1">
+                      “{notif.preview}”
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-500">
+                    {renderIcon(notif.type)}
+                    <span>{formatTimeAgo(notif.createdAt)}</span>
+                  </div>
+                </div>
+                {!notif.read && (
+                  <span className="text-xs font-semibold text-[#0066D6] shrink-0">
+                    Mới
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

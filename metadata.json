@@ -1,0 +1,6 @@
+{
+  "name": "SocialApp",
+  "description": "Ứng dụng mạng xã hội nhẹ nhàng để chia sẻ trạng thái, thích và bình luận bài viết.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
