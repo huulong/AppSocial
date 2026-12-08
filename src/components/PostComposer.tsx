@@ -325,13 +325,13 @@ export function PostComposer({
           {showVideoPanel && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
               <label className="block text-xs font-semibold text-slate-700">
-                Dán link video (YouTube, YouTube Shorts hoặc link .mp4/.webm)
+                Dán link video (TikTok, YouTube, YouTube Shorts hoặc link .mp4/.webm)
               </label>
               <input
                 type="url"
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value.slice(0, 500))}
-                placeholder="https://www.youtube.com/watch?v=... hoặc https://.../video.mp4"
+                placeholder="https://www.tiktok.com/@.../video/... hoặc YouTube"
                 maxLength={500}
                 className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0066D6] focus:outline-none"
               />
