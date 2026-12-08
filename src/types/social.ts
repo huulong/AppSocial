@@ -190,6 +190,10 @@ export interface Conversation {
   participantBAvatar: string;
   lastMessage: string;
   lastSenderId: string;
+  participantADeliveredAt?: Timestamp;
+  participantBDeliveredAt?: Timestamp;
+  participantASeenAt?: Timestamp;
+  participantBSeenAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }

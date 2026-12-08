@@ -265,6 +265,10 @@ service cloud.firestore {
         && data.lastMessage.size() <= 500
         && data.lastSenderId is string
         && data.lastSenderId.size() <= 128
+        && (!('participantADeliveredAt' in data) || data.participantADeliveredAt is timestamp)
+        && (!('participantBDeliveredAt' in data) || data.participantBDeliveredAt is timestamp)
+        && (!('participantASeenAt' in data) || data.participantASeenAt is timestamp)
+        && (!('participantBSeenAt' in data) || data.participantBSeenAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -785,7 +789,10 @@ service cloud.firestore {
         && incoming().keys().hasOnly([
           'participants', 'participantAId', 'participantBId',
           'participantAName', 'participantBName', 'participantAAvatar', 'participantBAvatar',
-          'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt'
+          'lastMessage', 'lastSenderId',
+          'participantADeliveredAt', 'participantBDeliveredAt',
+          'participantASeenAt', 'participantBSeenAt',
+          'createdAt', 'updatedAt'
         ])
         && isValidConversation(incoming())
         && request.auth.uid in incoming().participants
@@ -796,11 +803,31 @@ service cloud.firestore {
         && isVerified()
         && request.auth.uid in existing().participants
         && isValidConversation(incoming())
-        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt'])
         && incoming().participants == existing().participants
+        && incoming().participantAId == existing().participantAId
+        && incoming().participantBId == existing().participantBId
         && incoming().createdAt == existing().createdAt
-        && incoming().lastSenderId == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt'])
+            && incoming().lastSenderId == request.auth.uid
+            && incoming().updatedAt == request.time) ||
+          (request.auth.uid == existing().participantAId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantADeliveredAt', 'participantASeenAt'])
+            && incoming().diff(existing()).affectedKeys().size() >= 1
+            && (!('participantADeliveredAt' in incoming().diff(existing()).affectedKeys()) || incoming().participantADeliveredAt == request.time)
+            && (!('participantASeenAt' in incoming().diff(existing()).affectedKeys()) || incoming().participantASeenAt == request.time)
+            && incoming().lastMessage == existing().lastMessage
+            && incoming().lastSenderId == existing().lastSenderId
+            && incoming().updatedAt == existing().updatedAt) ||
+          (request.auth.uid == existing().participantBId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantBDeliveredAt', 'participantBSeenAt'])
+            && incoming().diff(existing()).affectedKeys().size() >= 1
+            && (!('participantBDeliveredAt' in incoming().diff(existing()).affectedKeys()) || incoming().participantBDeliveredAt == request.time)
+            && (!('participantBSeenAt' in incoming().diff(existing()).affectedKeys()) || incoming().participantBSeenAt == request.time)
+            && incoming().lastMessage == existing().lastMessage
+            && incoming().lastSenderId == existing().lastSenderId
+            && incoming().updatedAt == existing().updatedAt)
+        );
       allow delete: if false;
 
       match /messages/{messageId} {

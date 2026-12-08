@@ -6,10 +6,19 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
-  where,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { MessageSquare, Phone, Send, Video } from 'lucide-react';
+import {
+  Check,
+  CheckCheck,
+  MessageSquare,
+  Phone,
+  Send,
+  Video,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CallMode,
@@ -18,12 +27,19 @@ import {
   formatTimeAgo,
   PublicProfile,
 } from '../types/social';
+import {
+  isSoundEnabled,
+  setSoundEnabled,
+  unlockAudio,
+} from '../utils/soundEffects';
 import { Avatar } from './Avatar';
 
 interface MessagesViewProps {
   currentUser: PublicProfile;
   profiles: PublicProfile[];
+  conversations: Conversation[];
   initialTargetUser?: PublicProfile | null;
+  onActiveConvChange?: (convId: string | null) => void;
   onStartCall: (target: PublicProfile, mode: CallMode) => void;
 }
 
@@ -34,10 +50,11 @@ export function getConversationId(uidA: string, uidB: string): string {
 export function MessagesView({
   currentUser,
   profiles,
+  conversations,
   initialTargetUser,
+  onActiveConvChange,
   onStartCall,
 }: MessagesViewProps) {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(
     initialTargetUser
       ? getConversationId(currentUser.uid, initialTargetUser.uid)
@@ -49,10 +66,18 @@ export function MessagesView({
   const [messages, setMessages] = useState<DirectMessage[]>([]);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const seenMarkedKeyRef = useRef<string>('');
 
-  // Sync if user jumped from Explore/Profile "Nhắn tin"
+  // Notify parent of active conversation id
+  useEffect(() => {
+    onActiveConvChange?.(activeConvId);
+    return () => onActiveConvChange?.(null);
+  }, [activeConvId, onActiveConvChange]);
+
+  // Sync if user jumped from Explore/Profile/Toast "Nhắn tin"
   useEffect(() => {
     if (initialTargetUser) {
       setActiveTarget(initialTargetUser);
@@ -61,34 +86,6 @@ export function MessagesView({
       );
     }
   }, [initialTargetUser, currentUser.uid]);
-
-  // Listen to conversations where currentUser is a participant
-  useEffect(() => {
-    const q = query(
-      collection(db, 'conversations'),
-      where('participants', 'array-contains', currentUser.uid),
-      limit(30)
-    );
-    const unsubscribe = onSnapshot(
-      q,
-      (snap) => {
-        const list: Conversation[] = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<Conversation, 'id'>),
-        }));
-        list.sort((a, b) => {
-          const ta = a.updatedAt?.toMillis?.() ?? 0;
-          const tb = b.updatedAt?.toMillis?.() ?? 0;
-          return tb - ta;
-        });
-        setConversations(list);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'conversations');
-      }
-    );
-    return unsubscribe;
-  }, [currentUser.uid]);
 
   // Listen to messages in active conversation if it already exists
   const existingConv = useMemo(
@@ -112,8 +109,8 @@ export function MessagesView({
           ...(d.data() as Omit<DirectMessage, 'id'>),
         }));
         list.sort((a, b) => {
-          const ta = a.createdAt?.toMillis?.() ?? 0;
-          const tb = b.createdAt?.toMillis?.() ?? 0;
+          const ta = a.createdAt?.toMillis?.() ?? Date.now();
+          const tb = b.createdAt?.toMillis?.() ?? Date.now();
           return ta - tb;
         });
         setMessages(list);
@@ -129,12 +126,53 @@ export function MessagesView({
     return unsubscribe;
   }, [activeConvId, existingConv]);
 
+  // Mark active conversation as "seen" when viewing incoming messages
+  useEffect(() => {
+    if (!existingConv || !existingConv.updatedAt) return;
+    if (existingConv.lastSenderId === currentUser.uid) return;
+
+    const isA = existingConv.participantAId === currentUser.uid;
+    const mySeenAt = isA
+      ? existingConv.participantASeenAt
+      : existingConv.participantBSeenAt;
+    const myDeliveredAt = isA
+      ? existingConv.participantADeliveredAt
+      : existingConv.participantBDeliveredAt;
+    const updatedMs = existingConv.updatedAt.toMillis();
+    const seenMs = mySeenAt?.toMillis?.() ?? 0;
+
+    if (seenMs >= updatedMs) return;
+
+    const dedupeKey = `${existingConv.id}:${updatedMs}`;
+    if (seenMarkedKeyRef.current === dedupeKey) return;
+    seenMarkedKeyRef.current = dedupeKey;
+
+    const payload: Record<string, unknown> = isA
+      ? { participantASeenAt: serverTimestamp() }
+      : { participantBSeenAt: serverTimestamp() };
+
+    if ((myDeliveredAt?.toMillis?.() ?? 0) < updatedMs) {
+      if (isA) {
+        payload.participantADeliveredAt = serverTimestamp();
+      } else {
+        payload.participantBDeliveredAt = serverTimestamp();
+      }
+    }
+
+    void updateDoc(doc(db, 'conversations', existingConv.id), payload).catch(
+      () => {
+        seenMarkedKeyRef.current = '';
+      }
+    );
+  }, [existingConv, currentUser.uid]);
+
   const otherPeople = useMemo(
     () => profiles.filter((p) => p.uid !== currentUser.uid),
     [profiles, currentUser.uid]
   );
 
   const selectConversation = (conv: Conversation) => {
+    unlockAudio();
     setActiveConvId(conv.id);
     const isA = conv.participantAId === currentUser.uid;
     const otherId = isA ? conv.participantBId : conv.participantAId;
@@ -155,8 +193,16 @@ export function MessagesView({
   };
 
   const selectPerson = (person: PublicProfile) => {
+    unlockAudio();
     setActiveTarget(person);
     setActiveConvId(getConversationId(currentUser.uid, person.uid));
+  };
+
+  const toggleSoundPref = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    setSoundEnabled(next);
+    if (next) unlockAudio();
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -165,6 +211,7 @@ export function MessagesView({
     const trimmed = text.trim().slice(0, 1000);
     if (!trimmed || sending) return;
 
+    unlockAudio();
     setSending(true);
     const msgId = `m_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
     const convRef = doc(db, 'conversations', activeConvId);
@@ -219,17 +266,61 @@ export function MessagesView({
     }
   };
 
+  // Compute delivery/seen timestamps of the peer for the active conversation
+  const peerReceipt = useMemo(() => {
+    if (!existingConv) return { deliveredMs: 0, seenMs: 0 };
+    const isA = existingConv.participantAId === currentUser.uid;
+    const peerDelivered = isA
+      ? existingConv.participantBDeliveredAt
+      : existingConv.participantADeliveredAt;
+    const peerSeen = isA
+      ? existingConv.participantBSeenAt
+      : existingConv.participantASeenAt;
+    return {
+      deliveredMs: peerDelivered?.toMillis?.() ?? 0,
+      seenMs: peerSeen?.toMillis?.() ?? 0,
+    };
+  }, [existingConv, currentUser.uid]);
+
+  const lastMyMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].senderId === currentUser.uid) {
+        return messages[i].id;
+      }
+    }
+    return null;
+  }, [messages, currentUser.uid]);
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden grid grid-cols-1 md:grid-cols-12 min-h-[560px]">
       {/* Left Conversation & Member List */}
       <div className="md:col-span-5 lg:col-span-4 border-b md:border-b-0 md:border-r border-slate-200 flex flex-col">
-        <div className="p-4 border-b border-slate-100">
-          <h1 className="font-display text-lg font-bold text-slate-900">
-            Tin nhắn
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Trò chuyện trực tiếp 1-1 riêng tư
-          </p>
+        <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div>
+            <h1 className="font-display text-lg font-bold text-slate-900">
+              Tin nhắn
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Trò chuyện trực tiếp 1-1 riêng tư
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={toggleSoundPref}
+            aria-label={soundOn ? 'Tắt âm báo tin nhắn' : 'Bật âm báo tin nhắn'}
+            title={soundOn ? 'Đang bật âm thanh thông báo' : 'Đang tắt âm thanh thông báo'}
+            className={`min-h-[38px] min-w-[38px] rounded-xl border flex items-center justify-center cursor-pointer transition-colors ${
+              soundOn
+                ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                : 'border-slate-200 bg-slate-100 text-slate-400'
+            }`}
+          >
+            {soundOn ? (
+              <Volume2 className="w-4 h-4 text-[#0066D6]" aria-hidden="true" />
+            ) : (
+              <VolumeX className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
@@ -239,6 +330,13 @@ export function MessagesView({
             const otherAvatar = isA
               ? conv.participantBAvatar
               : conv.participantAAvatar;
+            const mySeenAt = isA
+              ? conv.participantASeenAt
+              : conv.participantBSeenAt;
+            const updatedMs = conv.updatedAt?.toMillis?.() ?? 0;
+            const isUnread =
+              conv.lastSenderId !== currentUser.uid &&
+              updatedMs > (mySeenAt?.toMillis?.() ?? 0);
             const selected = conv.id === activeConvId;
 
             return (
@@ -247,20 +345,45 @@ export function MessagesView({
                 type="button"
                 onClick={() => selectConversation(conv)}
                 className={`w-full p-3.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
-                  selected ? 'bg-[#0066D6]/8' : 'hover:bg-slate-50'
+                  selected
+                    ? 'bg-[#0066D6]/8'
+                    : isUnread
+                      ? 'bg-[#0066D6]/[0.03] hover:bg-slate-50'
+                      : 'hover:bg-slate-50'
                 }`}
               >
-                <Avatar src={otherAvatar} name={otherName} size="md" />
+                <div className="relative shrink-0">
+                  <Avatar src={otherAvatar} name={otherName} size="md" />
+                  {isUnread && (
+                    <span className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#0066D6] ring-2 ring-white" />
+                  )}
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm text-slate-900 truncate">
+                    <span
+                      className={`text-sm truncate ${
+                        isUnread
+                          ? 'font-bold text-slate-950'
+                          : 'font-semibold text-slate-900'
+                      }`}
+                    >
                       {otherName}
                     </span>
-                    <span className="text-[11px] text-slate-400 shrink-0">
+                    <span
+                      className={`text-[11px] shrink-0 ${
+                        isUnread ? 'text-[#0066D6] font-semibold' : 'text-slate-400'
+                      }`}
+                    >
                       {formatTimeAgo(conv.updatedAt)}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-500 truncate mt-0.5">
+                  <p
+                    className={`text-xs truncate mt-0.5 ${
+                      isUnread
+                        ? 'text-slate-800 font-semibold'
+                        : 'text-slate-500'
+                    }`}
+                  >
                     {conv.lastSenderId === currentUser.uid ? 'Bạn: ' : ''}
                     {conv.lastMessage}
                   </p>
@@ -324,7 +447,7 @@ export function MessagesView({
               Chọn một cuộc trò chuyện để bắt đầu
             </p>
             <p className="text-xs text-slate-500 max-w-xs">
-              Tin nhắn được đồng bộ trực tiếp và bảo mật chỉ giữa hai người tham gia.
+              Tin nhắn được đồng bộ trực tiếp, có trạng thái Đã gửi / Đã nhận / Đã xem.
             </p>
           </div>
         ) : (
@@ -378,6 +501,21 @@ export function MessagesView({
               ) : (
                 messages.map((msg) => {
                   const isMine = msg.senderId === currentUser.uid;
+                  const msgMs = msg.createdAt?.toMillis?.() ?? 0;
+                  const isLastMine = isMine && msg.id === lastMyMessageId;
+
+                  let receiptState: 'sending' | 'sent' | 'delivered' | 'seen' =
+                    'sending';
+                  if (msgMs > 0) {
+                    if (peerReceipt.seenMs >= msgMs) {
+                      receiptState = 'seen';
+                    } else if (peerReceipt.deliveredMs >= msgMs) {
+                      receiptState = 'delivered';
+                    } else {
+                      receiptState = 'sent';
+                    }
+                  }
+
                   return (
                     <div
                       key={msg.id}
@@ -394,9 +532,46 @@ export function MessagesView({
                       >
                         {msg.text}
                       </div>
-                      <span className="text-[11px] text-slate-400 mt-1 px-1">
-                        {formatTimeAgo(msg.createdAt)}
-                      </span>
+                      <div className="text-[11px] text-slate-400 mt-1 px-1 flex items-center gap-1.5">
+                        <span>{formatTimeAgo(msg.createdAt)}</span>
+                        {isMine && (
+                          <span
+                            className={`inline-flex items-center gap-0.5 ${
+                              receiptState === 'seen'
+                                ? 'text-[#0066D6] font-medium'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            {receiptState === 'sending' && isLastMine && (
+                              <span>· Đang gửi...</span>
+                            )}
+                            {receiptState === 'sent' && (
+                              <>
+                                <Check className="w-3 h-3" aria-hidden="true" />
+                                {isLastMine && <span>Đã gửi</span>}
+                              </>
+                            )}
+                            {receiptState === 'delivered' && (
+                              <>
+                                <CheckCheck
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden="true"
+                                />
+                                {isLastMine && <span>Đã nhận</span>}
+                              </>
+                            )}
+                            {receiptState === 'seen' && (
+                              <>
+                                <CheckCheck
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden="true"
+                                />
+                                {isLastMine && <span>Đã xem</span>}
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })

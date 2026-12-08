@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import {
   collection,
@@ -15,6 +15,7 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -29,6 +30,7 @@ import {
   ShieldCheck,
   Sparkles,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { AuthGate } from './components/AuthGate';
@@ -49,6 +51,7 @@ import {
   CallMode,
   CallSession,
   ContentReport,
+  Conversation,
   CURATED_GALLERY,
   DEFAULT_COVER_IMAGE,
   FriendRequest,
@@ -61,6 +64,11 @@ import {
   PublicProfile,
   Story,
 } from './types/social';
+import {
+  playMessageSound,
+  playNotificationSound,
+  unlockAudio,
+} from './utils/soundEffects';
 
 function SocialAppContent() {
   const [authReady, setAuthReady] = useState(false);
@@ -94,6 +102,30 @@ function SocialAppContent() {
   const [topicFilter, setTopicFilter] = useState<PostTopic | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [seedingSample, setSeedingSample] = useState(false);
+
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeChatConvId, setActiveChatConvId] = useState<string | null>(null);
+  const [liveToast, setLiveToast] = useState<{
+    id: string;
+    kind: 'message' | 'notif';
+    title: string;
+    body: string;
+    avatar: string;
+    targetProfile?: PublicProfile;
+    navTab: NavTab;
+  } | null>(null);
+
+  const deliveredAckRef = useRef<Set<string>>(new Set());
+  const prevConvUpdatedRef = useRef<Map<string, number>>(new Map());
+  const convInitializedRef = useRef(false);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifInitializedRef = useRef(false);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const activeChatConvIdRef = useRef(activeChatConvId);
+  activeChatConvIdRef.current = activeChatConvId;
+  const profilesRef = useRef(profiles);
+  profilesRef.current = profiles;
 
   const isBootstrappedOperator = Boolean(
     firebaseUser?.email === APP_OPERATOR.email && firebaseUser?.emailVerified
@@ -190,6 +222,24 @@ function SocialAppContent() {
   }, []);
 
   const uid = firebaseUser?.uid || null;
+
+  // Unlock Web Audio on first user interaction
+  useEffect(() => {
+    const handleUnlock = () => unlockAudio();
+    window.addEventListener('pointerdown', handleUnlock, { once: true, passive: true });
+    window.addEventListener('keydown', handleUnlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
+
+  // Auto-dismiss live incoming message / notification toast
+  useEffect(() => {
+    if (!liveToast) return;
+    const timer = window.setTimeout(() => setLiveToast(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [liveToast?.id]);
 
   // 2. Subscribe to own public profile + public posts + stories + profiles + notifications
   useEffect(() => {
@@ -297,6 +347,30 @@ function SocialAppContent() {
           const tb = b.createdAt?.toMillis?.() ?? 0;
           return tb - ta;
         });
+
+        if (!notifInitializedRef.current) {
+          list.forEach((n) => seenNotifIdsRef.current.add(n.id));
+          notifInitializedRef.current = true;
+        } else {
+          const newest = list.find(
+            (n) => !n.read && !seenNotifIdsRef.current.has(n.id)
+          );
+          list.forEach((n) => seenNotifIdsRef.current.add(n.id));
+          if (newest) {
+            playNotificationSound();
+            if (activeTabRef.current !== 'notifications') {
+              setLiveToast({
+                id: `n_${newest.id}`,
+                kind: 'notif',
+                title: `${newest.actorName} đã tương tác với bạn`,
+                body: newest.preview || 'Bạn có thông báo mới',
+                avatar: newest.actorAvatar,
+                navTab: 'notifications',
+              });
+            }
+          }
+        }
+
         setNotifications(list);
       },
       (error) => {
@@ -305,6 +379,104 @@ function SocialAppContent() {
           OperationType.LIST,
           `users/${uid}/notifications`
         );
+      }
+    );
+
+    const unsubConversations = onSnapshot(
+      query(
+        collection(db, 'conversations'),
+        where('participants', 'array-contains', uid),
+        limit(30)
+      ),
+      (snap) => {
+        const list: Conversation[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Conversation, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = a.updatedAt?.toMillis?.() ?? 0;
+          const tb = b.updatedAt?.toMillis?.() ?? 0;
+          return tb - ta;
+        });
+
+        list.forEach((conv) => {
+          const updatedMs = conv.updatedAt?.toMillis?.() ?? 0;
+          const prevMs = prevConvUpdatedRef.current.get(conv.id) ?? 0;
+          const isIncoming = conv.lastSenderId !== uid && updatedMs > 0;
+
+          if (isIncoming) {
+            const isA = conv.participantAId === uid;
+            const myDeliveredMs =
+              (isA
+                ? conv.participantADeliveredAt
+                : conv.participantBDeliveredAt
+              )?.toMillis?.() ?? 0;
+
+            if (updatedMs > myDeliveredMs) {
+              const ackKey = `${conv.id}:${updatedMs}`;
+              if (!deliveredAckRef.current.has(ackKey)) {
+                deliveredAckRef.current.add(ackKey);
+                void updateDoc(
+                  doc(db, 'conversations', conv.id),
+                  isA
+                    ? { participantADeliveredAt: serverTimestamp() }
+                    : { participantBDeliveredAt: serverTimestamp() }
+                ).catch(() => {
+                  deliveredAckRef.current.delete(ackKey);
+                });
+              }
+            }
+
+            if (convInitializedRef.current && updatedMs > prevMs) {
+              playMessageSound();
+              const isViewingThisChat =
+                activeTabRef.current === 'messages' &&
+                activeChatConvIdRef.current === conv.id;
+              if (!isViewingThisChat) {
+                const otherId = isA ? conv.participantBId : conv.participantAId;
+                const otherName = isA
+                  ? conv.participantBName
+                  : conv.participantAName;
+                const otherAvatar = isA
+                  ? conv.participantBAvatar
+                  : conv.participantAAvatar;
+                const foundProfile =
+                  profilesRef.current.find((p) => p.uid === otherId) || {
+                    uid: otherId,
+                    displayName: otherName,
+                    handle: 'user',
+                    bio: '',
+                    location: '',
+                    work: '',
+                    avatarUrl: otherAvatar,
+                    coverUrl: '',
+                    followersCount: 0,
+                    followingCount: 0,
+                    postsCount: 0,
+                  };
+                setLiveToast({
+                  id: `msg_${conv.id}_${updatedMs}`,
+                  kind: 'message',
+                  title: `Tin nhắn mới từ ${otherName}`,
+                  body: conv.lastMessage,
+                  avatar: otherAvatar,
+                  targetProfile: foundProfile,
+                  navTab: 'messages',
+                });
+              }
+            }
+          }
+
+          if (updatedMs > 0) {
+            prevConvUpdatedRef.current.set(conv.id, updatedMs);
+          }
+        });
+
+        convInitializedRef.current = true;
+        setConversations(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'conversations');
       }
     );
 
@@ -353,8 +525,14 @@ function SocialAppContent() {
       unsubStories();
       unsubProfiles();
       unsubNotifs();
+      unsubConversations();
       unsubFollowing();
       unsubFriendReqs();
+      convInitializedRef.current = false;
+      notifInitializedRef.current = false;
+      prevConvUpdatedRef.current.clear();
+      seenNotifIdsRef.current.clear();
+      deliveredAckRef.current.clear();
     };
   }, [authReady, uid]);
 
@@ -411,7 +589,7 @@ function SocialAppContent() {
     const q = query(
       collection(db, 'calls'),
       where('participants', 'array-contains', uid),
-      limit(10)
+      limit(50)
     );
     const unsub = onSnapshot(
       q,
@@ -439,12 +617,33 @@ function SocialAppContent() {
     [notifications]
   );
 
+  const unreadMessagesCount = useMemo(() => {
+    if (!uid) return 0;
+    return conversations.filter((conv) => {
+      if (conv.lastSenderId === uid) return false;
+      const isA = conv.participantAId === uid;
+      const mySeenMs =
+        (isA ? conv.participantASeenAt : conv.participantBSeenAt)?.toMillis?.() ??
+        0;
+      const updatedMs = conv.updatedAt?.toMillis?.() ?? 0;
+      return updatedMs > mySeenMs;
+    }).length;
+  }, [conversations, uid]);
+
   const pendingFriendReqCount = useMemo(
     () =>
       friendRequests.filter((r) => r.toId === uid && r.status === 'pending')
         .length,
     [friendRequests, uid]
   );
+
+  useEffect(() => {
+    const total = unreadMessagesCount + unreadNotifCount + pendingFriendReqCount;
+    document.title =
+      total > 0
+        ? `(${total}) SocialApp`
+        : 'SocialApp - Kết nối bạn bè & chia sẻ khoảnh khắc';
+  }, [unreadMessagesCount, unreadNotifCount, pendingFriendReqCount]);
 
   const friendIds = useMemo(() => {
     const ids = new Set<string>();
@@ -670,13 +869,18 @@ function SocialAppContent() {
             <button
               type="button"
               onClick={() => setActiveTab('messages')}
-              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'messages'
                   ? 'text-[#0066D6] font-semibold'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Tin nhắn
+              <span>Tin nhắn</span>
+              {unreadMessagesCount > 0 && (
+                <span className="text-xs font-bold text-rose-600 tabular-nums">
+                  ({unreadMessagesCount})
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1048,7 +1252,9 @@ function SocialAppContent() {
           <MessagesView
             currentUser={currentUserProfile}
             profiles={profiles}
+            conversations={conversations}
             initialTargetUser={chatTarget}
+            onActiveConvChange={setActiveChatConvId}
             onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
           />
         )}
@@ -1112,6 +1318,49 @@ function SocialAppContent() {
         />
       )}
 
+      {liveToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 right-4 left-4 sm:left-auto sm:w-96 z-40 bg-white rounded-2xl border border-slate-200 shadow-lg p-3.5 flex items-start gap-3"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (liveToast.kind === 'message' && liveToast.targetProfile) {
+                openChatWith(liveToast.targetProfile);
+              } else {
+                setActiveTab(liveToast.navTab);
+              }
+              setLiveToast(null);
+            }}
+            className="flex items-start gap-3 flex-1 min-w-0 text-left cursor-pointer"
+          >
+            <Avatar
+              src={liveToast.avatar}
+              name={liveToast.title}
+              size="md"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-[#0066D6] truncate">
+                {liveToast.title}
+              </div>
+              <p className="text-sm text-slate-800 line-clamp-2 mt-0.5 break-words">
+                {liveToast.body}
+              </p>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLiveToast(null)}
+            aria-label="Đóng thông báo"
+            className="w-7 h-7 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Mobile Bottom Thumb-Zone Navigation Bar (<= 15% mobile height) */}
       <nav
         aria-label="Thanh điều hướng di động"
@@ -1151,7 +1400,9 @@ function SocialAppContent() {
           }`}
         >
           <MessageSquare className="w-5 h-5" aria-hidden="true" />
-          <span className="text-[10px] font-medium">Tin nhắn</span>
+          <span className="text-[10px] font-medium">
+            Tin nhắn{unreadMessagesCount > 0 ? ` (${unreadMessagesCount})` : ''}
+          </span>
         </button>
 
         <button

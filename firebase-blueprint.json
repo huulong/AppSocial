@@ -195,6 +195,10 @@
         "participantBAvatar": { "type": "string", "maxLength": 500 },
         "lastMessage": { "type": "string", "maxLength": 500 },
         "lastSenderId": { "type": "string", "maxLength": 128 },
+        "participantADeliveredAt": { "type": "string", "format": "date-time" },
+        "participantBDeliveredAt": { "type": "string", "format": "date-time" },
+        "participantASeenAt": { "type": "string", "format": "date-time" },
+        "participantBSeenAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
