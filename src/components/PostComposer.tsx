@@ -258,7 +258,7 @@ export function PostComposer({
 
               {videoUrl.trim() && (
                 <div className="relative">
-                  <VideoPlayer url={videoUrl} />
+                  <VideoPlayer url={videoUrl} autoPlayInView={false} />
                   <button
                     type="button"
                     onClick={() => setVideoUrl('')}
