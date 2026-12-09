@@ -157,6 +157,13 @@ export interface Story {
   createdAt?: Timestamp;
 }
 
+export interface StoryView {
+  viewerId: string;
+  viewerName: string;
+  viewerAvatar: string;
+  viewedAt?: Timestamp;
+}
+
 export type NotificationType =
   | 'like'
   | 'comment'
@@ -224,6 +231,7 @@ export interface Conversation {
 export type ChatMessageType =
   | 'text'
   | 'image'
+  | 'audio'
   | 'call_ended'
   | 'call_missed'
   | 'call_declined';
@@ -234,8 +242,13 @@ export interface DirectMessage {
   senderName: string;
   text: string;
   imageUrl?: string;
+  audioUrl?: string;
   msgType?: ChatMessageType;
   callDurationSec?: number;
+  replyToId?: string;
+  replyToSenderName?: string;
+  replyToText?: string;
+  isRecalled?: boolean;
   reactions?: Record<string, ReactionType>;
   createdAt?: Timestamp;
 }
@@ -262,7 +275,12 @@ export interface GroupMessage {
   senderAvatar: string;
   text: string;
   imageUrl?: string;
-  msgType?: 'text' | 'image';
+  audioUrl?: string;
+  msgType?: 'text' | 'image' | 'audio';
+  replyToId?: string;
+  replyToSenderName?: string;
+  replyToText?: string;
+  isRecalled?: boolean;
   reactions?: Record<string, ReactionType>;
   createdAt?: Timestamp;
 }

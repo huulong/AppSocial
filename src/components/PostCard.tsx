@@ -60,6 +60,7 @@ interface PostCardProps {
   profiles?: PublicProfile[];
   isBookmarked: boolean;
   isOperator?: boolean;
+  highlighted?: boolean;
   onSelectAuthor: (uid: string) => void;
   onBookmarkChanged: (postId: string, saved: boolean) => void;
 }
@@ -83,6 +84,7 @@ export function PostCard({
   profiles = [],
   isBookmarked,
   isOperator = false,
+  highlighted = false,
   onSelectAuthor,
   onBookmarkChanged,
 }: PostCardProps) {
@@ -492,9 +494,9 @@ export function PostCard({
 
   const handleCopyShare = async () => {
     setShareMenuOpen(false);
-    const shareText = `${post.authorName}: "${post.text.slice(0, 100)}" — ${window.location.href}`;
+    const deepLink = `${window.location.origin}/?post=${encodeURIComponent(post.id)}`;
     try {
-      await navigator.clipboard.writeText(shareText);
+      await navigator.clipboard.writeText(deepLink);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -712,7 +714,13 @@ export function PostCard({
 
   return (
     <>
-      <article className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
+      <article
+        className={`bg-white dark:bg-slate-900 rounded-2xl border p-4 sm:p-5 space-y-3.5 ${
+          highlighted
+            ? 'border-[#0066D6] dark:border-sky-500 ring-2 ring-[#0066D6]/20 dark:ring-sky-500/25'
+            : 'border-slate-200/80 dark:border-slate-800'
+        }`}
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <button

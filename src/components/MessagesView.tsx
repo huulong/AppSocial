@@ -13,15 +13,20 @@ import {
 import {
   Check,
   CheckCheck,
+  CornerUpLeft,
   Image as ImageIcon,
   LogOut,
   MessageSquare,
+  Mic,
   Phone,
   PhoneMissed,
   PhoneOff,
   Plus,
+  RotateCcw,
+  Search,
   Send,
   SmilePlus,
+  Square,
   UserPlus,
   Users,
   Video,
@@ -44,13 +49,14 @@ import {
   REACTION_OPTIONS,
   ReactionType,
 } from '../types/social';
-import { uploadImageToMedia } from '../utils/mediaUpload';
+import { uploadAudioToMedia, uploadImageToMedia } from '../utils/mediaUpload';
 import {
   isSoundEnabled,
   setSoundEnabled,
   unlockAudio,
 } from '../utils/soundEffects';
 import { Avatar } from './Avatar';
+import { ResolvedAudio } from './ResolvedAudio';
 import { ResolvedImage } from './ResolvedImage';
 
 interface MessagesViewProps {
@@ -112,6 +118,18 @@ export function MessagesView({
   const [openReactionMsgId, setOpenReactionMsgId] = useState<string | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
+  // Reply, Search, & Voice Note states
+  const [replyTarget, setReplyTarget] = useState<{
+    id: string;
+    senderName: string;
+    preview: string;
+  } | null>(null);
+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [uploadingAudio, setUploadingAudio] = useState(false);
+
   // Create Group Modal State
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
@@ -127,9 +145,53 @@ export function MessagesView({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const composerInputRef = useRef<HTMLInputElement>(null);
   const seenMarkedKeyRef = useRef<string>('');
   const groupSeenMarkedKeyRef = useRef<string>('');
   const typingTimeoutRef = useRef<number | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
+  const cancelRecordingRef = useRef(false);
+
+  const cleanupRecording = () => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (recordStreamRef.current) {
+      recordStreamRef.current.getTracks().forEach((t) => t.stop());
+      recordStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
+    setRecording(false);
+    setRecordSeconds(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      cancelRecordingRef.current = true;
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== 'inactive'
+      ) {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore recorder stop failure on unmount
+        }
+      }
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+      }
+      if (recordStreamRef.current) {
+        recordStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
 
   // Notify parent of active conversation or group id
   useEffect(() => {
@@ -151,6 +213,9 @@ export function MessagesView({
       );
       setPendingImageUrl('');
       setUploadError('');
+      setReplyTarget(null);
+      setChatSearchOpen(false);
+      setChatSearchQuery('');
     }
   }, [initialTargetUser, currentUser.uid]);
 
@@ -161,6 +226,9 @@ export function MessagesView({
       setActiveGroupId(initialGroupId);
       setPendingImageUrl('');
       setUploadError('');
+      setReplyTarget(null);
+      setChatSearchOpen(false);
+      setChatSearchQuery('');
     }
   }, [initialGroupId]);
 
@@ -346,10 +414,14 @@ export function MessagesView({
   const selectConversation = (conv: Conversation) => {
     unlockAudio();
     onTypingTargetChange?.('');
+    cleanupRecording();
     setActiveGroupId(null);
     setActiveConvId(conv.id);
     setPendingImageUrl('');
     setUploadError('');
+    setReplyTarget(null);
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
     const isA = conv.participantAId === currentUser.uid;
     const otherId = isA ? conv.participantBId : conv.participantAId;
     const foundProfile = profiles.find((p) => p.uid === otherId) || {
@@ -371,21 +443,29 @@ export function MessagesView({
   const selectGroup = (group: GroupChat) => {
     unlockAudio();
     onTypingTargetChange?.('');
+    cleanupRecording();
     setActiveTarget(null);
     setActiveConvId(null);
     setActiveGroupId(group.id);
     setPendingImageUrl('');
     setUploadError('');
+    setReplyTarget(null);
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
   };
 
   const selectPerson = (person: PublicProfile) => {
     unlockAudio();
     onTypingTargetChange?.('');
+    cleanupRecording();
     setActiveGroupId(null);
     setActiveTarget(person);
     setActiveConvId(getConversationId(currentUser.uid, person.uid));
     setPendingImageUrl('');
     setUploadError('');
+    setReplyTarget(null);
+    setChatSearchOpen(false);
+    setChatSearchQuery('');
   };
 
   const toggleSoundPref = () => {
@@ -440,18 +520,31 @@ export function MessagesView({
     }
   };
 
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = text.trim().slice(0, 1000);
-    const cleanImg = pendingImageUrl.trim().slice(0, 500);
-    if ((!trimmed && !cleanImg) || sending || uploadingImage) return;
+  const dispatchChatPayload = async (opts: {
+    textVal: string;
+    imageUrlVal: string;
+    audioUrlVal: string;
+  }) => {
+    const trimmed = opts.textVal.trim().slice(0, 1000);
+    const cleanImg = opts.imageUrlVal.trim().slice(0, 500);
+    const cleanAudio = opts.audioUrlVal.trim().slice(0, 500);
+    if (!trimmed && !cleanImg && !cleanAudio) return;
 
-    unlockAudio();
-    onTypingTargetChange?.('');
-    if (typingTimeoutRef.current) {
-      window.clearTimeout(typingTimeoutRef.current);
-      typingTimeoutRef.current = null;
-    }
+    const replyFields = replyTarget
+      ? {
+          replyToId: replyTarget.id.slice(0, 128),
+          replyToSenderName: replyTarget.senderName.slice(0, 80),
+          replyToText: replyTarget.preview.slice(0, 240),
+        }
+      : {};
+
+    const summary = cleanAudio
+      ? '🎤 Tin nhắn thoại'
+      : cleanImg && !trimmed
+        ? '📷 Đã gửi một hình ảnh'
+        : trimmed;
+
+    const msgType = cleanAudio ? 'audio' : cleanImg ? 'image' : 'text';
 
     // Group Chat Send
     if (activeGroup) {
@@ -459,7 +552,6 @@ export function MessagesView({
       const msgId = `gm_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
       const groupRef = doc(db, 'groupChats', activeGroup.id);
       const msgRef = doc(db, 'groupChats', activeGroup.id, 'messages', msgId);
-      const summary = cleanImg && !trimmed ? '📷 Đã gửi một hình ảnh' : trimmed;
 
       try {
         const batch = writeBatch(db);
@@ -474,12 +566,16 @@ export function MessagesView({
           senderName: currentUser.displayName.slice(0, 80),
           senderAvatar: currentUser.avatarUrl.slice(0, 500),
           text: trimmed,
-          ...(cleanImg ? { imageUrl: cleanImg, msgType: 'image' } : { msgType: 'text' }),
+          ...(cleanImg ? { imageUrl: cleanImg } : {}),
+          ...(cleanAudio ? { audioUrl: cleanAudio } : {}),
+          msgType,
+          ...replyFields,
           createdAt: serverTimestamp(),
         });
         await batch.commit();
         setText('');
         setPendingImageUrl('');
+        setReplyTarget(null);
       } catch (error) {
         handleFirestoreError(
           error,
@@ -498,7 +594,6 @@ export function MessagesView({
     const msgId = `m_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
     const convRef = doc(db, 'conversations', activeConvId);
     const msgRef = doc(db, 'conversations', activeConvId, 'messages', msgId);
-    const summary = cleanImg && !trimmed ? '📷 Đã gửi một hình ảnh' : trimmed;
 
     try {
       const batch = writeBatch(db);
@@ -533,13 +628,17 @@ export function MessagesView({
         senderId: currentUser.uid,
         senderName: currentUser.displayName.slice(0, 80),
         text: trimmed,
-        ...(cleanImg ? { imageUrl: cleanImg, msgType: 'image' } : { msgType: 'text' }),
+        ...(cleanImg ? { imageUrl: cleanImg } : {}),
+        ...(cleanAudio ? { audioUrl: cleanAudio } : {}),
+        msgType,
+        ...replyFields,
         createdAt: serverTimestamp(),
       });
 
       await batch.commit();
       setText('');
       setPendingImageUrl('');
+      setReplyTarget(null);
     } catch (error) {
       handleFirestoreError(
         error,
@@ -548,6 +647,195 @@ export function MessagesView({
       );
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sending || uploadingImage || uploadingAudio) return;
+    unlockAudio();
+    onTypingTargetChange?.('');
+    if (typingTimeoutRef.current) {
+      window.clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    await dispatchChatPayload({
+      textVal: text,
+      imageUrlVal: pendingImageUrl,
+      audioUrlVal: '',
+    });
+  };
+
+  const handleStartRecording = async () => {
+    if (recording || uploadingAudio || sending) return;
+    setUploadError('');
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setUploadError('Trình duyệt hiện tại không hỗ trợ ghi âm.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordStreamRef.current = stream;
+
+      const mimeCandidates = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg',
+      ];
+      const chosenMime =
+        mimeCandidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+
+      const recorder = new MediaRecorder(stream, {
+        ...(chosenMime ? { mimeType: chosenMime } : {}),
+        audioBitsPerSecond: 24000,
+      });
+
+      audioChunksRef.current = [];
+      cancelRecordingRef.current = false;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const wasCancelled = cancelRecordingRef.current;
+        const chunks = [...audioChunksRef.current];
+        const finalType = recorder.mimeType || chosenMime || 'audio/webm';
+        cleanupRecording();
+
+        if (wasCancelled || chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: finalType });
+        setUploadingAudio(true);
+        try {
+          const audioRefUrl = await uploadAudioToMedia(blob, currentUser.uid);
+          await dispatchChatPayload({
+            textVal: '',
+            imageUrlVal: '',
+            audioUrlVal: audioRefUrl,
+          });
+        } catch (err) {
+          setUploadError(
+            err instanceof Error ? err.message : 'Không thể gửi tin nhắn thoại.'
+          );
+        } finally {
+          setUploadingAudio(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setRecording(true);
+      setRecordSeconds(0);
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= 25) {
+            if (
+              mediaRecorderRef.current &&
+              mediaRecorderRef.current.state !== 'inactive'
+            ) {
+              mediaRecorderRef.current.stop();
+            }
+            return 25;
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      cleanupRecording();
+      setUploadError('Không thể truy cập micro. Vui lòng cấp quyền ghi âm.');
+    }
+  };
+
+  const handleStopAndSendRecording = () => {
+    cancelRecordingRef.current = false;
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== 'inactive'
+    ) {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecording();
+    }
+  };
+
+  const handleCancelRecording = () => {
+    cancelRecordingRef.current = true;
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== 'inactive'
+    ) {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecording();
+    }
+  };
+
+  const startReplyTo = (msg: {
+    id: string;
+    senderName: string;
+    text: string;
+    imageUrl?: string;
+    audioUrl?: string;
+  }) => {
+    const preview = msg.text?.trim()
+      ? msg.text.trim().slice(0, 120)
+      : msg.audioUrl
+        ? '🎤 Tin nhắn thoại'
+        : msg.imageUrl
+          ? '📷 Hình ảnh'
+          : 'Tin nhắn';
+    setReplyTarget({
+      id: msg.id,
+      senderName: msg.senderName,
+      preview,
+    });
+    window.setTimeout(() => composerInputRef.current?.focus(), 40);
+  };
+
+  const handleRecallDirectMessage = async (msg: DirectMessage) => {
+    if (!activeConvId || msg.senderId !== currentUser.uid || msg.isRecalled) return;
+    try {
+      await updateDoc(doc(db, 'conversations', activeConvId, 'messages', msg.id), {
+        text: '',
+        imageUrl: '',
+        audioUrl: '',
+        isRecalled: true,
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `conversations/${activeConvId}/messages/${msg.id}`
+      );
+    }
+  };
+
+  const handleRecallGroupMessage = async (msg: GroupMessage) => {
+    if (!activeGroup || msg.senderId !== currentUser.uid || msg.isRecalled) return;
+    try {
+      await updateDoc(doc(db, 'groupChats', activeGroup.id, 'messages', msg.id), {
+        text: '',
+        imageUrl: '',
+        audioUrl: '',
+        isRecalled: true,
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `groupChats/${activeGroup.id}/messages/${msg.id}`
+      );
     }
   };
 
@@ -779,6 +1067,49 @@ export function MessagesView({
       })
       .map((id) => activeGroup.memberNames[id] || 'Thành viên');
   }, [activeGroup, currentUser.uid, presenceMap]);
+
+  const normalizedSearch = chatSearchQuery.trim().toLowerCase();
+
+  const visibleMessages = useMemo(() => {
+    if (!normalizedSearch) return messages;
+    return messages.filter(
+      (m) =>
+        !m.isRecalled &&
+        (m.text.toLowerCase().includes(normalizedSearch) ||
+          m.senderName.toLowerCase().includes(normalizedSearch) ||
+          (m.replyToText || '').toLowerCase().includes(normalizedSearch))
+    );
+  }, [messages, normalizedSearch]);
+
+  const visibleGroupMessages = useMemo(() => {
+    if (!normalizedSearch) return groupMessages;
+    return groupMessages.filter(
+      (m) =>
+        !m.isRecalled &&
+        (m.text.toLowerCase().includes(normalizedSearch) ||
+          m.senderName.toLowerCase().includes(normalizedSearch) ||
+          (m.replyToText || '').toLowerCase().includes(normalizedSearch))
+    );
+  }, [groupMessages, normalizedSearch]);
+
+  const renderHighlightedText = (raw: string) => {
+    if (!normalizedSearch) return raw;
+    const escaped = normalizedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(${escaped})`, 'ig');
+    const parts = raw.split(regex);
+    return parts.map((part, idx) =>
+      part.toLowerCase() === normalizedSearch ? (
+        <mark
+          key={idx}
+          className="bg-amber-300/80 dark:bg-amber-500/45 text-slate-900 dark:text-white rounded px-0.5"
+        >
+          {part}
+        </mark>
+      ) : (
+        <React.Fragment key={idx}>{part}</React.Fragment>
+      )
+    );
+  };
 
   const renderReactionsSummary = (
     reactions: Record<string, ReactionType> | undefined,
@@ -1139,24 +1470,74 @@ export function MessagesView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setGroupInfoOpen(true)}
-                className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-              >
-                <Users className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
-                <span>Thành viên</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSearchOpen((v) => !v);
+                    if (chatSearchOpen) setChatSearchQuery('');
+                  }}
+                  aria-label="Tìm tin nhắn"
+                  title="Tìm kiếm trong nhóm"
+                  className={`min-h-[40px] min-w-[40px] rounded-xl border flex items-center justify-center cursor-pointer ${
+                    chatSearchOpen
+                      ? 'border-[#0066D6] bg-[#0066D6]/10 text-[#0066D6] dark:text-sky-400'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Search className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGroupInfoOpen(true)}
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Users className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
+                  <span>Thành viên</span>
+                </button>
+              </div>
             </div>
+
+            {chatSearchOpen && (
+              <div className="px-4 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-2">
+                <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={chatSearchQuery}
+                  onChange={(e) => setChatSearchQuery(e.target.value)}
+                  placeholder="Tìm kiếm tin nhắn trong nhóm..."
+                  autoFocus
+                  className="flex-1 text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                />
+                {normalizedSearch && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                    {visibleGroupMessages.length} kết quả
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSearchOpen(false);
+                    setChatSearchQuery('');
+                  }}
+                  aria-label="Đóng tìm kiếm"
+                  className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-400 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
             {/* Group Messages List */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[420px]">
-              {groupMessages.length === 0 ? (
+              {visibleGroupMessages.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Nhóm {activeGroup.name} đã sẵn sàng. Hãy gửi tin nhắn đầu tiên!
+                  {normalizedSearch
+                    ? 'Không tìm thấy tin nhắn nào khớp từ khóa.'
+                    : `Nhóm ${activeGroup.name} đã sẵn sàng. Hãy gửi tin nhắn đầu tiên!`}
                 </div>
               ) : (
-                groupMessages.map((msg) => {
+                visibleGroupMessages.map((msg) => {
                   const isMine = msg.senderId === currentUser.uid;
                   const pickerOpen = openReactionMsgId === msg.id;
 
@@ -1184,57 +1565,113 @@ export function MessagesView({
                             {msg.senderName}
                           </span>
                         )}
-                        <div className="relative group flex items-center gap-1.5">
-                          {isMine && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setOpenReactionMsgId(pickerOpen ? null : msg.id)
-                              }
-                              aria-label="Thả cảm xúc"
-                              className="opacity-70 sm:opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer transition-opacity"
-                            >
-                              <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          )}
-
-                          <div
-                            className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed break-words space-y-2 ${
-                              isMine
-                                ? 'bg-[#0066D6] text-white'
-                                : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
-                            }`}
-                          >
-                            {msg.imageUrl && (
+                        <div className="relative group flex items-center gap-1">
+                          {isMine && !msg.isRecalled && (
+                            <div className="opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
                               <button
                                 type="button"
-                                onClick={() => setLightboxSrc(msg.imageUrl || null)}
-                                className="block rounded-xl overflow-hidden max-w-[240px] cursor-pointer"
+                                onClick={() => handleRecallGroupMessage(msg)}
+                                aria-label="Thu hồi tin nhắn"
+                                title="Thu hồi tin nhắn"
+                                className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer"
                               >
-                                <ResolvedImage
-                                  src={msg.imageUrl}
-                                  alt="Ảnh trong nhóm chat"
-                                  className="max-h-56 w-auto rounded-xl object-cover"
-                                />
+                                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
-                            )}
-                            {msg.text && <p>{msg.text}</p>}
-                          </div>
-
-                          {!isMine && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setOpenReactionMsgId(pickerOpen ? null : msg.id)
-                              }
-                              aria-label="Thả cảm xúc"
-                              className="opacity-70 sm:opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer transition-opacity"
-                            >
-                              <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() => startReplyTo(msg)}
+                                aria-label="Trả lời tin nhắn"
+                                title="Trả lời"
+                                className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                              >
+                                <CornerUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenReactionMsgId(pickerOpen ? null : msg.id)
+                                }
+                                aria-label="Thả cảm xúc"
+                                className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer"
+                              >
+                                <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
                           )}
 
-                          {pickerOpen && (
+                          {msg.isRecalled ? (
+                            <div className="rounded-2xl px-3.5 py-2 text-xs italic border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                              Tin nhắn đã được thu hồi
+                            </div>
+                          ) : (
+                            <div
+                              className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed break-words space-y-2 ${
+                                isMine
+                                  ? 'bg-[#0066D6] text-white'
+                                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+                              }`}
+                            >
+                              {msg.replyToId && (
+                                <div
+                                  className={`rounded-xl px-2.5 py-1.5 text-xs border-l-2 ${
+                                    isMine
+                                      ? 'bg-white/15 border-white/70 text-white/95'
+                                      : 'bg-slate-100 dark:bg-slate-700/70 border-[#0066D6] text-slate-700 dark:text-slate-200'
+                                  }`}
+                                >
+                                  <div className="font-semibold truncate">
+                                    {msg.replyToSenderName}
+                                  </div>
+                                  <div className="truncate opacity-85">
+                                    {msg.replyToText}
+                                  </div>
+                                </div>
+                              )}
+                              {msg.imageUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxSrc(msg.imageUrl || null)}
+                                  className="block rounded-xl overflow-hidden max-w-[240px] cursor-pointer"
+                                >
+                                  <ResolvedImage
+                                    src={msg.imageUrl}
+                                    alt="Ảnh trong nhóm chat"
+                                    className="max-h-56 w-auto rounded-xl object-cover"
+                                  />
+                                </button>
+                              )}
+                              {msg.audioUrl && (
+                                <ResolvedAudio src={msg.audioUrl} isMine={isMine} />
+                              )}
+                              {msg.text && <p>{renderHighlightedText(msg.text)}</p>}
+                            </div>
+                          )}
+
+                          {!isMine && !msg.isRecalled && (
+                            <div className="opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenReactionMsgId(pickerOpen ? null : msg.id)
+                                }
+                                aria-label="Thả cảm xúc"
+                                className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer"
+                              >
+                                <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startReplyTo(msg)}
+                                aria-label="Trả lời tin nhắn"
+                                title="Trả lời"
+                                className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                              >
+                                <CornerUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          )}
+
+                          {pickerOpen && !msg.isRecalled && (
                             <div
                               className={`absolute bottom-full mb-1.5 z-20 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg px-2 py-1 flex items-center gap-1 ${
                                 isMine ? 'right-0' : 'left-0'
@@ -1257,7 +1694,7 @@ export function MessagesView({
                           )}
                         </div>
 
-                        {renderReactionsSummary(msg.reactions, isMine)}
+                        {!msg.isRecalled && renderReactionsSummary(msg.reactions, isMine)}
                         <span className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 px-1">
                           {formatTimeAgo(msg.createdAt)}
                         </span>
@@ -1310,6 +1747,22 @@ export function MessagesView({
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
+                  onClick={() => {
+                    setChatSearchOpen((v) => !v);
+                    if (chatSearchOpen) setChatSearchQuery('');
+                  }}
+                  aria-label="Tìm tin nhắn"
+                  title="Tìm kiếm tin nhắn"
+                  className={`min-h-[42px] min-w-[42px] rounded-xl border flex items-center justify-center cursor-pointer ${
+                    chatSearchOpen
+                      ? 'border-[#0066D6] bg-[#0066D6]/10 text-[#0066D6] dark:text-sky-400'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Search className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => onStartCall(activeTarget!, 'audio')}
                   aria-label="Gọi thoại"
                   title="Gọi thoại"
@@ -1331,14 +1784,46 @@ export function MessagesView({
               </div>
             </div>
 
+            {chatSearchOpen && (
+              <div className="px-4 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-2">
+                <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={chatSearchQuery}
+                  onChange={(e) => setChatSearchQuery(e.target.value)}
+                  placeholder="Tìm kiếm tin nhắn..."
+                  autoFocus
+                  className="flex-1 text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                />
+                {normalizedSearch && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                    {visibleMessages.length} kết quả
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatSearchOpen(false);
+                    setChatSearchQuery('');
+                  }}
+                  aria-label="Đóng tìm kiếm"
+                  className="w-7 h-7 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-400 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {/* 1-1 Messages List */}
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5 max-h-[420px]">
-              {messages.length === 0 ? (
+              {visibleMessages.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Hãy gửi lời chào đầu tiên tới {activeTarget!.displayName}!
+                  {normalizedSearch
+                    ? 'Không tìm thấy tin nhắn nào khớp từ khóa.'
+                    : `Hãy gửi lời chào đầu tiên tới ${activeTarget!.displayName}!`}
                 </div>
               ) : (
-                messages.map((msg) => {
+                visibleMessages.map((msg) => {
                   const isMine = msg.senderId === currentUser.uid;
                   const msgMs = msg.createdAt?.toMillis?.() ?? 0;
                   const isLastMine = isMine && msg.id === lastMyMessageId;
@@ -1396,57 +1881,113 @@ export function MessagesView({
                         isMine ? 'items-end' : 'items-start'
                       }`}
                     >
-                      <div className="relative group flex items-center gap-1.5 max-w-[82%]">
-                        {isMine && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenReactionMsgId(pickerOpen ? null : msg.id)
-                            }
-                            aria-label="Thả cảm xúc"
-                            className="opacity-70 sm:opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer transition-opacity shrink-0"
-                          >
-                            <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        )}
-
-                        <div
-                          className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words space-y-2 ${
-                            isMine
-                              ? 'bg-[#0066D6] text-white'
-                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
-                          }`}
-                        >
-                          {msg.imageUrl && (
+                      <div className="relative group flex items-center gap-1 max-w-[82%]">
+                        {isMine && !msg.isRecalled && (
+                          <div className="opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
                             <button
                               type="button"
-                              onClick={() => setLightboxSrc(msg.imageUrl || null)}
-                              className="block rounded-xl overflow-hidden max-w-[240px] cursor-pointer"
+                              onClick={() => handleRecallDirectMessage(msg)}
+                              aria-label="Thu hồi tin nhắn"
+                              title="Thu hồi tin nhắn"
+                              className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer"
                             >
-                              <ResolvedImage
-                                src={msg.imageUrl}
-                                alt="Ảnh tin nhắn"
-                                className="max-h-56 w-auto rounded-xl object-cover"
-                              />
+                              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
-                          )}
-                          {msg.text && <p>{msg.text}</p>}
-                        </div>
-
-                        {!isMine && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenReactionMsgId(pickerOpen ? null : msg.id)
-                            }
-                            aria-label="Thả cảm xúc"
-                            className="opacity-70 sm:opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer transition-opacity shrink-0"
-                          >
-                            <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => startReplyTo(msg)}
+                              aria-label="Trả lời tin nhắn"
+                              title="Trả lời"
+                              className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                            >
+                              <CornerUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenReactionMsgId(pickerOpen ? null : msg.id)
+                              }
+                              aria-label="Thả cảm xúc"
+                              className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer"
+                            >
+                              <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         )}
 
-                        {pickerOpen && (
+                        {msg.isRecalled ? (
+                          <div className="rounded-2xl px-3.5 py-2 text-xs italic border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+                            Tin nhắn đã được thu hồi
+                          </div>
+                        ) : (
+                          <div
+                            className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words space-y-2 ${
+                              isMine
+                                ? 'bg-[#0066D6] text-white'
+                                : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {msg.replyToId && (
+                              <div
+                                className={`rounded-xl px-2.5 py-1.5 text-xs border-l-2 ${
+                                  isMine
+                                    ? 'bg-white/15 border-white/70 text-white/95'
+                                    : 'bg-slate-100 dark:bg-slate-700/70 border-[#0066D6] text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                <div className="font-semibold truncate">
+                                  {msg.replyToSenderName}
+                                </div>
+                                <div className="truncate opacity-85">
+                                  {msg.replyToText}
+                                </div>
+                              </div>
+                            )}
+                            {msg.imageUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxSrc(msg.imageUrl || null)}
+                                className="block rounded-xl overflow-hidden max-w-[240px] cursor-pointer"
+                              >
+                                <ResolvedImage
+                                  src={msg.imageUrl}
+                                  alt="Ảnh tin nhắn"
+                                  className="max-h-56 w-auto rounded-xl object-cover"
+                                />
+                              </button>
+                            )}
+                            {msg.audioUrl && (
+                              <ResolvedAudio src={msg.audioUrl} isMine={isMine} />
+                            )}
+                            {msg.text && <p>{renderHighlightedText(msg.text)}</p>}
+                          </div>
+                        )}
+
+                        {!isMine && !msg.isRecalled && (
+                          <div className="opacity-75 sm:opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenReactionMsgId(pickerOpen ? null : msg.id)
+                              }
+                              aria-label="Thả cảm xúc"
+                              className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center cursor-pointer"
+                            >
+                              <SmilePlus className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startReplyTo(msg)}
+                              aria-label="Trả lời tin nhắn"
+                              title="Trả lời"
+                              className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                            >
+                              <CornerUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+
+                        {pickerOpen && !msg.isRecalled && (
                           <div
                             className={`absolute bottom-full mb-1.5 z-20 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg px-2 py-1 flex items-center gap-1 ${
                               isMine ? 'right-0' : 'left-0'
@@ -1469,7 +2010,7 @@ export function MessagesView({
                         )}
                       </div>
 
-                      {renderReactionsSummary(msg.reactions, isMine)}
+                      {!msg.isRecalled && renderReactionsSummary(msg.reactions, isMine)}
 
                       <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1 px-1 flex items-center gap-1.5">
                         <span>{formatTimeAgo(msg.createdAt)}</span>
@@ -1535,6 +2076,27 @@ export function MessagesView({
         {/* Shared Composer Footer for active Direct or Group Chat */}
         {(activeTarget || activeGroup) && (
           <div className="bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800">
+            {replyTarget && (
+              <div className="px-3.5 pt-2.5 flex items-center justify-between gap-2">
+                <div className="flex-1 min-w-0 rounded-xl bg-slate-100 dark:bg-slate-800 border-l-2 border-[#0066D6] px-3 py-1.5 text-xs">
+                  <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                    Đang trả lời {replyTarget.senderName}
+                  </div>
+                  <div className="text-slate-500 dark:text-slate-400 truncate">
+                    {replyTarget.preview}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyTarget(null)}
+                  aria-label="Hủy trả lời"
+                  className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {(pendingImageUrl || uploadError) && (
               <div className="px-3.5 pt-3 flex items-center gap-3">
                 {pendingImageUrl && (
@@ -1562,56 +2124,103 @@ export function MessagesView({
               </div>
             )}
 
-            <form
-              onSubmit={handleSendMessage}
-              className="p-3.5 flex items-center gap-2"
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleSelectChatImage}
-                className="hidden"
-              />
-              <button
-                type="button"
-                disabled={uploadingImage}
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Gửi hình ảnh"
-                title="Gửi hình ảnh"
-                className="min-h-[44px] min-w-[44px] rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
+            {recording ? (
+              <div className="p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-sm font-semibold text-rose-600 dark:text-rose-400">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+                  <span className="tabular-nums">
+                    Đang ghi âm · 0:{String(recordSeconds).padStart(2, '0')} / 0:25
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelRecording}
+                    className="min-h-[42px] px-3.5 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStopAndSendRecording}
+                    className="min-h-[42px] px-4 rounded-full bg-[#0066D6] hover:bg-[#0055B8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>Gửi ghi âm</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSendMessage}
+                className="p-3.5 flex items-center gap-2"
               >
-                <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleSelectChatImage}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingImage || uploadingAudio}
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Gửi hình ảnh"
+                  title="Gửi hình ảnh"
+                  className="min-h-[44px] min-w-[44px] rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                </button>
 
-              <label htmlFor="dm-input" className="sr-only">
-                Nhập tin nhắn
-              </label>
-              <input
-                id="dm-input"
-                type="text"
-                value={text}
-                onChange={(e) => handleInputTextChange(e.target.value)}
-                onBlur={() => onTypingTargetChange?.('')}
-                placeholder={
-                  uploadingImage
-                    ? 'Đang xử lý ảnh...'
-                    : activeGroup
-                      ? `Nhắn tới nhóm ${activeGroup.name}...`
-                      : `Nhắn cho ${activeTarget!.displayName}...`
-                }
-                maxLength={1000}
-                className="flex-1 min-h-[44px] rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:border-[#0066D6] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={(!text.trim() && !pendingImageUrl) || sending || uploadingImage}
-                className="min-h-[44px] px-4 rounded-full bg-[#0066D6] text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[#0055B8] disabled:opacity-45 cursor-pointer shrink-0"
-              >
-                <span>Gửi</span>
-                <Send className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </form>
+                <button
+                  type="button"
+                  disabled={uploadingImage || uploadingAudio || sending}
+                  onClick={handleStartRecording}
+                  aria-label="Ghi âm tin nhắn thoại"
+                  title="Ghi âm tin nhắn thoại"
+                  className="min-h-[44px] min-w-[44px] rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  <Mic className="w-4 h-4 text-rose-500 dark:text-rose-400" aria-hidden="true" />
+                </button>
+
+                <label htmlFor="dm-input" className="sr-only">
+                  Nhập tin nhắn
+                </label>
+                <input
+                  ref={composerInputRef}
+                  id="dm-input"
+                  type="text"
+                  value={text}
+                  onChange={(e) => handleInputTextChange(e.target.value)}
+                  onBlur={() => onTypingTargetChange?.('')}
+                  placeholder={
+                    uploadingAudio
+                      ? 'Đang gửi ghi âm...'
+                      : uploadingImage
+                        ? 'Đang xử lý ảnh...'
+                        : activeGroup
+                          ? `Nhắn tới nhóm ${activeGroup.name}...`
+                          : `Nhắn cho ${activeTarget!.displayName}...`
+                  }
+                  maxLength={1000}
+                  className="flex-1 min-h-[44px] rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:bg-white dark:focus:bg-slate-900 focus:border-[#0066D6] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    (!text.trim() && !pendingImageUrl) ||
+                    sending ||
+                    uploadingImage ||
+                    uploadingAudio
+                  }
+                  className="min-h-[44px] px-4 rounded-full bg-[#0066D6] text-white text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[#0055B8] disabled:opacity-45 cursor-pointer shrink-0"
+                >
+                  <span>Gửi</span>
+                  <Send className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </form>
+            )}
           </div>
         )}
       </div>

@@ -21,7 +21,9 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  ArrowLeft,
   Bell,
+  ChevronDown,
   Compass,
   Globe,
   Home,
@@ -79,21 +81,66 @@ import {
   unlockAudio,
 } from './utils/soundEffects';
 
+const VALID_NAV_TABS: NavTab[] = [
+  'feed',
+  'explore',
+  'messages',
+  'notifications',
+  'profile',
+  'operator',
+];
+
+function parseInitialRoute(): {
+  tab: NavTab;
+  profileUid: string | null;
+  postId: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return { tab: 'feed', profileUid: null, postId: null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const postParam = params.get('post')?.trim() || null;
+  const profileParam = params.get('profile')?.trim() || null;
+  const tabParam = params.get('tab')?.trim() as NavTab | undefined;
+
+  if (postParam) {
+    return { tab: 'feed', profileUid: null, postId: postParam };
+  }
+  if (profileParam) {
+    return { tab: 'profile', profileUid: profileParam, postId: null };
+  }
+  if (tabParam && VALID_NAV_TABS.includes(tabParam)) {
+    return { tab: tabParam, profileUid: null, postId: null };
+  }
+  return { tab: 'feed', profileUid: null, postId: null };
+}
+
 function SocialAppContent() {
   const { isDark, toggleTheme } = useTheme();
+  const initialRoute = useMemo(() => parseInitialRoute(), []);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [currentUserProfile, setCurrentUserProfile] =
     useState<PublicProfile | null>(null);
 
-  const [activeTab, setActiveTab] = useState<NavTab>('feed');
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
   const [selectedProfileUid, setSelectedProfileUid] = useState<string | null>(
-    null
+    initialRoute.profileUid
   );
+  const [focusedPostId, setFocusedPostId] = useState<string | null>(
+    initialRoute.postId
+  );
+  const [focusedPostExtra, setFocusedPostExtra] = useState<Post | null>(null);
+  const [focusedPostMissing, setFocusedPostMissing] = useState(false);
+  const [extraViewedProfile, setExtraViewedProfile] =
+    useState<PublicProfile | null>(null);
+
   const [chatTarget, setChatTarget] = useState<PublicProfile | null>(null);
   const [chatGroupId, setChatGroupId] = useState<string | null>(null);
 
   const [posts, setPosts] = useState<Post[]>([]);
+  const [feedLimit, setFeedLimit] = useState(50);
+  const [publicPostsRawCount, setPublicPostsRawCount] = useState(0);
   const [stories, setStories] = useState<Story[]>([]);
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -339,7 +386,64 @@ function SocialAppContent() {
     [uid, writeOwnPresence]
   );
 
-  // 2. Subscribe to own public profile + feed + stories + profiles + notifications + chats + presence
+  // 2A. Subscribe to feed posts separately so pagination (feedLimit) never resets chat/notif listeners
+  useEffect(() => {
+    if (!authReady || !uid) return;
+
+    let publicPostsCache: Post[] = [];
+    let myPostsCache: Post[] = [];
+    const mergeAndSetPosts = () => {
+      const map = new Map<string, Post>();
+      [...publicPostsCache, ...myPostsCache].forEach((p) => map.set(p.id, p));
+      const merged = Array.from(map.values());
+      merged.sort((a, b) => {
+        const ta = a.createdAt?.toMillis?.() ?? 0;
+        const tb = b.createdAt?.toMillis?.() ?? 0;
+        return tb - ta;
+      });
+      setPosts(merged);
+    };
+
+    const unsubPublicPosts = onSnapshot(
+      query(
+        collection(db, 'posts'),
+        where('visibility', '==', 'public'),
+        limit(feedLimit)
+      ),
+      (snap) => {
+        setPublicPostsRawCount(snap.docs.length);
+        publicPostsCache = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Post, 'id'>),
+        }));
+        mergeAndSetPosts();
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'posts');
+      }
+    );
+
+    const unsubMyPosts = onSnapshot(
+      query(collection(db, 'posts'), where('authorId', '==', uid), limit(30)),
+      (snap) => {
+        myPostsCache = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Post, 'id'>),
+        }));
+        mergeAndSetPosts();
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'posts');
+      }
+    );
+
+    return () => {
+      unsubPublicPosts();
+      unsubMyPosts();
+    };
+  }, [authReady, uid, feedLimit]);
+
+  // 2B. Subscribe to own public profile + stories + profiles + notifications + chats + presence
   useEffect(() => {
     if (!authReady || !uid) return;
 
@@ -369,48 +473,6 @@ function SocialAppContent() {
       },
       () => {
         // Ignore transient presence subscription failures
-      }
-    );
-
-    let publicPostsCache: Post[] = [];
-    let myPostsCache: Post[] = [];
-    const mergeAndSetPosts = () => {
-      const map = new Map<string, Post>();
-      [...publicPostsCache, ...myPostsCache].forEach((p) => map.set(p.id, p));
-      const merged = Array.from(map.values());
-      merged.sort((a, b) => {
-        const ta = a.createdAt?.toMillis?.() ?? 0;
-        const tb = b.createdAt?.toMillis?.() ?? 0;
-        return tb - ta;
-      });
-      setPosts(merged);
-    };
-
-    const unsubPublicPosts = onSnapshot(
-      query(collection(db, 'posts'), where('visibility', '==', 'public'), limit(50)),
-      (snap) => {
-        publicPostsCache = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<Post, 'id'>),
-        }));
-        mergeAndSetPosts();
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'posts');
-      }
-    );
-
-    const unsubMyPosts = onSnapshot(
-      query(collection(db, 'posts'), where('authorId', '==', uid), limit(30)),
-      (snap) => {
-        myPostsCache = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<Post, 'id'>),
-        }));
-        mergeAndSetPosts();
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'posts');
       }
     );
 
@@ -692,8 +754,6 @@ function SocialAppContent() {
     return () => {
       unsubMyProfile();
       unsubPresence();
-      unsubPublicPosts();
-      unsubMyPosts();
       unsubStories();
       unsubProfiles();
       unsubNotifs();
@@ -710,6 +770,104 @@ function SocialAppContent() {
       deliveredAckRef.current.clear();
     };
   }, [authReady, uid]);
+
+  // 2C. Deep Link URL synchronization & browser back/forward support
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseInitialRoute();
+      setActiveTab(parsed.tab);
+      setSelectedProfileUid(parsed.profileUid);
+      setFocusedPostId(parsed.postId);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !currentUserProfile) return;
+    let nextSearch = '';
+    if (activeTab === 'feed' && focusedPostId) {
+      nextSearch = `?post=${encodeURIComponent(focusedPostId)}`;
+    } else if (activeTab === 'profile' && selectedProfileUid) {
+      nextSearch = `?profile=${encodeURIComponent(selectedProfileUid)}`;
+    } else if (activeTab !== 'feed') {
+      nextSearch = `?tab=${encodeURIComponent(activeTab)}`;
+    }
+    const nextUrl = `${window.location.pathname}${nextSearch}`;
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [authReady, currentUserProfile, activeTab, selectedProfileUid, focusedPostId]);
+
+  // 2D. Fallback single-post lookup if ?post=<id> isn't in initial feed batch
+  useEffect(() => {
+    if (!authReady || !uid || !focusedPostId) {
+      setFocusedPostExtra(null);
+      setFocusedPostMissing(false);
+      return;
+    }
+    const alreadyLoaded = posts.some((p) => p.id === focusedPostId);
+    if (alreadyLoaded) {
+      setFocusedPostExtra(null);
+      setFocusedPostMissing(false);
+      return;
+    }
+
+    let active = true;
+    getDoc(doc(db, 'posts', focusedPostId))
+      .then((snap) => {
+        if (!active) return;
+        if (snap.exists()) {
+          setFocusedPostExtra({
+            id: snap.id,
+            ...(snap.data() as Omit<Post, 'id'>),
+          });
+          setFocusedPostMissing(false);
+        } else {
+          setFocusedPostExtra(null);
+          setFocusedPostMissing(true);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setFocusedPostExtra(null);
+        setFocusedPostMissing(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authReady, uid, focusedPostId, posts]);
+
+  // 2E. Fallback profile lookup if ?profile=<uid> isn't in top 40 profiles
+  useEffect(() => {
+    if (!authReady || !uid || !selectedProfileUid) {
+      setExtraViewedProfile(null);
+      return;
+    }
+    if (
+      selectedProfileUid === currentUserProfile?.uid ||
+      profiles.some((p) => p.uid === selectedProfileUid)
+    ) {
+      setExtraViewedProfile(null);
+      return;
+    }
+
+    let active = true;
+    getDoc(doc(db, 'publicProfiles', selectedProfileUid))
+      .then((snap) => {
+        if (!active) return;
+        if (snap.exists()) {
+          setExtraViewedProfile(snap.data() as PublicProfile);
+        }
+      })
+      .catch(() => {
+        // Ignore missing/unreadable profile deep links
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, uid, selectedProfileUid, currentUserProfile?.uid, profiles]);
 
   // 3. Operator listeners (only active when user is Phung Huu Long or appointed moderator)
   useEffect(() => {
@@ -988,18 +1146,26 @@ function SocialAppContent() {
     }
   };
 
+  const switchTab = (tab: NavTab) => {
+    setFocusedPostId(null);
+    setActiveTab(tab);
+  };
+
   const openProfile = (targetUid: string) => {
+    setFocusedPostId(null);
     setSelectedProfileUid(targetUid);
     setActiveTab('profile');
   };
 
   const openChatWith = (target: PublicProfile) => {
+    setFocusedPostId(null);
     setChatGroupId(null);
     setChatTarget(target);
     setActiveTab('messages');
   };
 
   const openGroupChat = (groupId: string) => {
+    setFocusedPostId(null);
     setChatTarget(null);
     setChatGroupId(groupId);
     setActiveTab('messages');
@@ -1038,7 +1204,13 @@ function SocialAppContent() {
   }
 
   const viewedProfile =
-    profiles.find((p) => p.uid === selectedProfileUid) || currentUserProfile;
+    profiles.find((p) => p.uid === selectedProfileUid) ||
+    extraViewedProfile ||
+    currentUserProfile;
+
+  const focusedPost = focusedPostId
+    ? posts.find((p) => p.id === focusedPostId) || focusedPostExtra
+    : null;
 
   return (
     <div className="min-h-screen bg-[#f0f2f5] dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-10 transition-colors">
@@ -1048,7 +1220,7 @@ function SocialAppContent() {
           {/* Zone 1: Brand wordmark */}
           <button
             type="button"
-            onClick={() => setActiveTab('feed')}
+            onClick={() => switchTab('feed')}
             className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span className="w-8 h-8 rounded-lg bg-[#0066D6] text-white flex items-center justify-center">
@@ -1066,7 +1238,7 @@ function SocialAppContent() {
           >
             <button
               type="button"
-              onClick={() => setActiveTab('feed')}
+              onClick={() => switchTab('feed')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 activeTab === 'feed'
                   ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
@@ -1077,7 +1249,7 @@ function SocialAppContent() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('explore')}
+              onClick={() => switchTab('explore')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'explore'
                   ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
@@ -1093,7 +1265,7 @@ function SocialAppContent() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('messages')}
+              onClick={() => switchTab('messages')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'messages'
                   ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
@@ -1109,7 +1281,7 @@ function SocialAppContent() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('notifications')}
+              onClick={() => switchTab('notifications')}
               className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                 activeTab === 'notifications'
                   ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
@@ -1138,7 +1310,7 @@ function SocialAppContent() {
             {isOperator && (
               <button
                 type="button"
-                onClick={() => setActiveTab('operator')}
+                onClick={() => switchTab('operator')}
                 className={`py-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                   activeTab === 'operator'
                     ? 'text-[#0066D6] dark:text-sky-400 font-semibold'
@@ -1453,43 +1625,102 @@ function SocialAppContent() {
                 </div>
               </div>
 
-              {/* Posts Feed */}
-              {filteredFeedPosts.length === 0 ? (
-                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center space-y-3">
-                  <p className="text-sm text-slate-600 dark:text-slate-300">
-                    {posts.length === 0
-                      ? 'Bảng tin chưa có bài viết nào. Hãy đăng bài đầu tiên hoặc tạo bộ bài viết mẫu!'
-                      : 'Không có bài viết nào phù hợp với bộ lọc hiện tại.'}
-                  </p>
-                  {posts.length === 0 && (
+              {/* Focused Shared / Deep-Linked Post */}
+              {focusedPostId && (
+                <div className="space-y-3">
+                  <div className="bg-sky-50 dark:bg-sky-950/40 border border-[#0066D6]/25 dark:border-sky-500/30 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+                    <span className="text-xs sm:text-sm font-semibold text-[#0066D6] dark:text-sky-300">
+                      Đang xem bài viết được chia sẻ trực tiếp
+                    </span>
                     <button
                       type="button"
-                      onClick={handleSeedSampleContent}
-                      disabled={seedingSample}
-                      className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0066D6] text-white text-sm font-semibold hover:bg-[#0055B8] inline-flex items-center gap-2 cursor-pointer"
+                      onClick={() => setFocusedPostId(null)}
+                      className="min-h-[36px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                     >
-                      <Sparkles className="w-4 h-4" aria-hidden="true" />
-                      <span>
-                        {seedingSample ? 'Đang tạo...' : 'Tạo bài viết mẫu'}
-                      </span>
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Quay lại bảng tin</span>
                     </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {filteredFeedPosts.map((post) => (
+                  </div>
+
+                  {focusedPost ? (
                     <PostCard
-                      key={post.id}
-                      post={post}
+                      post={focusedPost}
                       currentUser={currentUserProfile}
                       profiles={profiles}
-                      isBookmarked={bookmarkedIds.has(post.id)}
+                      isBookmarked={bookmarkedIds.has(focusedPost.id)}
                       isOperator={isOperator}
+                      highlighted
                       onSelectAuthor={openProfile}
                       onBookmarkChanged={handleBookmarkChanged}
                     />
-                  ))}
+                  ) : focusedPostMissing ? (
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+                      <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                        Bài viết này không tồn tại, đã bị xóa hoặc ở chế độ riêng tư.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                      Đang tải bài viết...
+                    </div>
+                  )}
                 </div>
+              )}
+
+              {/* Posts Feed */}
+              {!focusedPostId && (
+                <>
+                  {filteredFeedPosts.length === 0 ? (
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center space-y-3">
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        {posts.length === 0
+                          ? 'Bảng tin chưa có bài viết nào. Hãy đăng bài đầu tiên hoặc tạo bộ bài viết mẫu!'
+                          : 'Không có bài viết nào phù hợp với bộ lọc hiện tại.'}
+                      </p>
+                      {posts.length === 0 && (
+                        <button
+                          type="button"
+                          onClick={handleSeedSampleContent}
+                          disabled={seedingSample}
+                          className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0066D6] text-white text-sm font-semibold hover:bg-[#0055B8] inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <Sparkles className="w-4 h-4" aria-hidden="true" />
+                          <span>
+                            {seedingSample ? 'Đang tạo...' : 'Tạo bài viết mẫu'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {filteredFeedPosts.map((post) => (
+                        <PostCard
+                          key={post.id}
+                          post={post}
+                          currentUser={currentUserProfile}
+                          profiles={profiles}
+                          isBookmarked={bookmarkedIds.has(post.id)}
+                          isOperator={isOperator}
+                          onSelectAuthor={openProfile}
+                          onBookmarkChanged={handleBookmarkChanged}
+                        />
+                      ))}
+
+                      {feedMode === 'all' && publicPostsRawCount >= feedLimit && (
+                        <div className="flex justify-center pt-2">
+                          <button
+                            type="button"
+                            onClick={() => setFeedLimit((prev) => prev + 30)}
+                            className="min-h-[44px] px-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 cursor-pointer"
+                          >
+                            <ChevronDown className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
+                            <span>Xem thêm bài viết cũ</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           </div>
@@ -1526,8 +1757,11 @@ function SocialAppContent() {
             uid={currentUserProfile.uid}
             notifications={notifications}
             onNavigateProfile={openProfile}
-            onNavigateExplore={() => setActiveTab('explore')}
-            onNavigateFeed={() => setActiveTab('feed')}
+            onNavigateExplore={() => switchTab('explore')}
+            onNavigateFeed={(postId) => {
+              setFocusedPostId(postId || null);
+              setActiveTab('feed');
+            }}
             onNavigateChat={(actorId, actorName, actorAvatar) => {
               const target =
                 profiles.find((p) => p.uid === actorId) || {
@@ -1661,7 +1895,7 @@ function SocialAppContent() {
       >
         <button
           type="button"
-          onClick={() => setActiveTab('feed')}
+          onClick={() => switchTab('feed')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             activeTab === 'feed'
               ? 'text-[#0066D6] dark:text-sky-400'
@@ -1674,7 +1908,7 @@ function SocialAppContent() {
 
         <button
           type="button"
-          onClick={() => setActiveTab('explore')}
+          onClick={() => switchTab('explore')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             activeTab === 'explore'
               ? 'text-[#0066D6] dark:text-sky-400'
@@ -1689,7 +1923,7 @@ function SocialAppContent() {
 
         <button
           type="button"
-          onClick={() => setActiveTab('messages')}
+          onClick={() => switchTab('messages')}
           className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             activeTab === 'messages'
               ? 'text-[#0066D6] dark:text-sky-400'
@@ -1704,7 +1938,7 @@ function SocialAppContent() {
 
         <button
           type="button"
-          onClick={() => setActiveTab('notifications')}
+          onClick={() => switchTab('notifications')}
           className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
             activeTab === 'notifications'
               ? 'text-[#0066D6] dark:text-sky-400'
@@ -1733,7 +1967,7 @@ function SocialAppContent() {
         {isOperator && (
           <button
             type="button"
-            onClick={() => setActiveTab('operator')}
+            onClick={() => switchTab('operator')}
             className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
               activeTab === 'operator'
                 ? 'text-[#0066D6] dark:text-sky-400'

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
-export type MediaKind = 'avatar' | 'cover' | 'story' | 'post' | 'chat';
+export type MediaKind = 'avatar' | 'cover' | 'story' | 'post' | 'chat' | 'audio';
 
 const mediaCache = new Map<string, string>();
 const inflightFetches = new Map<string, Promise<string>>();
@@ -86,6 +86,46 @@ export async function compressImageFile(
   throw new Error('Ảnh quá lớn, vui lòng chọn ảnh nhẹ hơn.');
 }
 
+function readBlobAsNormalizedAudioDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = raw.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Không thể đọc dữ liệu ghi âm.'));
+        return;
+      }
+      const base64Part = raw.slice(commaIdx + 1).replace(/\s+/g, '');
+      const rawMime = (blob.type || 'audio/webm').split(';')[0].trim().toLowerCase();
+      let cleanMime = 'audio/webm';
+      if (
+        rawMime === 'audio/mp4' ||
+        rawMime === 'audio/x-m4a' ||
+        rawMime === 'audio/m4a'
+      ) {
+        cleanMime = 'audio/mp4';
+      } else if (rawMime === 'audio/ogg') {
+        cleanMime = 'audio/ogg';
+      } else if (rawMime === 'audio/mpeg' || rawMime === 'audio/mp3') {
+        cleanMime = 'audio/mpeg';
+      } else if (rawMime === 'audio/wav') {
+        cleanMime = 'audio/wav';
+      }
+      const normalized = `data:${cleanMime};base64,${base64Part}`;
+      if (normalized.length > MAX_DATA_URL_CHARS) {
+        reject(new Error('Đoạn ghi âm quá dài, vui lòng ghi ngắn hơn 25 giây.'));
+        return;
+      }
+      resolve(normalized);
+    };
+    reader.onerror = () => {
+      reject(new Error('Không thể đọc tệp ghi âm.'));
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function uploadImageToMedia(
   file: File,
   ownerId: string,
@@ -100,6 +140,31 @@ export async function uploadImageToMedia(
     await setDoc(doc(db, 'media', mediaId), {
       ownerId,
       kind,
+      dataUrl,
+      createdAt: serverTimestamp(),
+    });
+    const refUrl = `media://${mediaId}`;
+    mediaCache.set(refUrl, dataUrl);
+    return refUrl;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `media/${mediaId}`);
+    throw error;
+  }
+}
+
+export async function uploadAudioToMedia(
+  blob: Blob,
+  ownerId: string
+): Promise<string> {
+  const dataUrl = await readBlobAsNormalizedAudioDataUrl(blob);
+  const mediaId = `a_${Date.now()}_${ownerId.slice(0, 6)}_${Math.random()
+    .toString(36)
+    .slice(2, 6)}`;
+
+  try {
+    await setDoc(doc(db, 'media', mediaId), {
+      ownerId,
+      kind: 'audio',
       dataUrl,
       createdAt: serverTimestamp(),
     });

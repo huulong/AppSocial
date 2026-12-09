@@ -251,15 +251,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidStoryView(data) {
+      return data.viewerId is string
+        && isValidId(data.viewerId)
+        && data.viewerId == request.auth.uid
+        && data.viewerName is string
+        && data.viewerName.size() >= 1
+        && data.viewerName.size() <= 80
+        && data.viewerAvatar is string
+        && data.viewerAvatar.size() <= 500
+        && data.viewedAt is timestamp;
+    }
+
     function isValidMediaAsset(data) {
       return data.ownerId is string
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
-        && data.kind in ['avatar', 'cover', 'story', 'post', 'chat']
+        && data.kind in ['avatar', 'cover', 'story', 'post', 'chat', 'audio']
         && data.dataUrl is string
         && data.dataUrl.size() >= 20
         && data.dataUrl.size() <= 260000
-        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.dataUrl.matches('^data:(image/(jpeg|jpg|png|webp)|audio/(webm|mp4|mpeg|ogg|wav));base64,[A-Za-z0-9+/=]+$')
         && data.createdAt is timestamp;
     }
 
@@ -317,16 +329,25 @@ service cloud.firestore {
     function isValidDirectMessage(data) {
       return data.senderId is string
         && isValidId(data.senderId)
-        && data.senderId == request.auth.uid
         && data.senderName is string
         && data.senderName.size() >= 1
         && data.senderName.size() <= 80
         && data.text is string
         && data.text.size() <= 1000
-        && (data.text.size() >= 1 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 1))
+        && (
+          ('isRecalled' in data && data.isRecalled == true)
+          || data.text.size() >= 1
+          || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 1)
+          || ('audioUrl' in data && data.audioUrl is string && data.audioUrl.size() >= 1)
+        )
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
-        && (!('msgType' in data) || data.msgType in ['text', 'image', 'call_ended', 'call_missed', 'call_declined'])
+        && (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 500))
+        && (!('msgType' in data) || data.msgType in ['text', 'image', 'audio', 'call_ended', 'call_missed', 'call_declined'])
         && (!('callDurationSec' in data) || (data.callDurationSec is int && data.callDurationSec >= 0))
+        && (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128))
+        && (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 80))
+        && (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 240))
+        && (!('isRecalled' in data) || data.isRecalled is bool)
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 10))
         && data.createdAt is timestamp;
     }
@@ -358,7 +379,6 @@ service cloud.firestore {
     function isValidGroupMessage(data) {
       return data.senderId is string
         && isValidId(data.senderId)
-        && data.senderId == request.auth.uid
         && data.senderName is string
         && data.senderName.size() >= 1
         && data.senderName.size() <= 80
@@ -366,9 +386,19 @@ service cloud.firestore {
         && data.senderAvatar.size() <= 500
         && data.text is string
         && data.text.size() <= 1000
-        && (data.text.size() >= 1 || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 1))
+        && (
+          ('isRecalled' in data && data.isRecalled == true)
+          || data.text.size() >= 1
+          || ('imageUrl' in data && data.imageUrl is string && data.imageUrl.size() >= 1)
+          || ('audioUrl' in data && data.audioUrl is string && data.audioUrl.size() >= 1)
+        )
         && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
-        && (!('msgType' in data) || data.msgType in ['text', 'image'])
+        && (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 500))
+        && (!('msgType' in data) || data.msgType in ['text', 'image', 'audio'])
+        && (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128))
+        && (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 80))
+        && (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 240))
+        && (!('isRecalled' in data) || data.isRecalled is bool)
         && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 30))
         && data.createdAt is timestamp;
     }
@@ -863,7 +893,7 @@ service cloud.firestore {
       }
     }
 
-    // Stories (supports text + optional imageUrl)
+    // Stories (supports text + optional imageUrl + per-user view tracking)
     match /stories/{storyId} {
       allow get: if isValidId(storyId) && isSignedIn() && existing().visibility == 'public';
       allow list: if isSignedIn() && existing().visibility == 'public';
@@ -877,6 +907,29 @@ service cloud.firestore {
       allow delete: if isValidId(storyId)
         && isVerified()
         && (existing().authorId == request.auth.uid || isAdmin());
+
+      match /views/{viewerId} {
+        allow get: if isValidId(storyId)
+          && isValidId(viewerId)
+          && isSignedIn()
+          && (viewerId == request.auth.uid
+            || get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid
+            || isAdmin());
+        allow list: if isSignedIn()
+          && (get(/databases/$(database)/documents/stories/$(storyId)).data.authorId == request.auth.uid
+            || isAdmin());
+        allow create: if isValidId(storyId)
+          && isValidId(viewerId)
+          && isOwner(viewerId)
+          && isVerified()
+          && incoming().keys().hasAll(['viewerId', 'viewerName', 'viewerAvatar', 'viewedAt'])
+          && incoming().keys().hasOnly(['viewerId', 'viewerName', 'viewerAvatar', 'viewedAt'])
+          && isValidStoryView(incoming())
+          && incoming().viewerId == viewerId
+          && incoming().viewedAt == request.time
+          && exists(/databases/$(database)/documents/stories/$(storyId));
+        allow update, delete: if false;
+      }
     }
 
     // Direct 1-on-1 Conversations (Master Gate on participants)
@@ -946,18 +999,36 @@ service cloud.firestore {
           && isVerified()
           && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(convId)).data.participants
           && incoming().keys().hasAll(['senderId', 'senderName', 'text', 'createdAt'])
-          && incoming().keys().hasOnly(['senderId', 'senderName', 'text', 'imageUrl', 'msgType', 'callDurationSec', 'reactions', 'createdAt'])
+          && incoming().keys().hasOnly([
+            'senderId', 'senderName', 'text', 'imageUrl', 'audioUrl', 'msgType',
+            'callDurationSec', 'replyToId', 'replyToSenderName', 'replyToText',
+            'isRecalled', 'reactions', 'createdAt'
+          ])
           && isValidDirectMessage(incoming())
+          && incoming().senderId == request.auth.uid
           && incoming().createdAt == request.time;
         allow update: if isValidId(convId)
           && isValidId(messageId)
           && isVerified()
+          && isValidDirectMessage(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().createdAt == existing().createdAt
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants
-          && incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
-          && incoming().reactions is map
-          && incoming().reactions.size() <= 10
-          && incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
-          && (!(request.auth.uid in incoming().reactions) || incoming().reactions[request.auth.uid] in ['like', 'love', 'haha', 'wow']);
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+              && incoming().reactions is map
+              && incoming().reactions.size() <= 10
+              && incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+              && (!(request.auth.uid in incoming().reactions) || incoming().reactions[request.auth.uid] in ['like', 'love', 'haha', 'wow'])) ||
+            (existing().senderId == request.auth.uid
+              && !('isRecalled' in existing() && existing().isRecalled == true)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'imageUrl', 'audioUrl', 'isRecalled'])
+              && incoming().isRecalled == true
+              && incoming().text == ''
+              && (!('imageUrl' in incoming()) || incoming().imageUrl == '')
+              && (!('audioUrl' in incoming()) || incoming().audioUrl == ''))
+          );
         allow delete: if false;
       }
     }
@@ -1020,18 +1091,37 @@ service cloud.firestore {
           && isVerified()
           && request.auth.uid in getAfter(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds
           && incoming().keys().hasAll(['senderId', 'senderName', 'senderAvatar', 'text', 'createdAt'])
-          && incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatar', 'text', 'imageUrl', 'msgType', 'reactions', 'createdAt'])
+          && incoming().keys().hasOnly([
+            'senderId', 'senderName', 'senderAvatar', 'text', 'imageUrl',
+            'audioUrl', 'msgType', 'replyToId', 'replyToSenderName',
+            'replyToText', 'isRecalled', 'reactions', 'createdAt'
+          ])
           && isValidGroupMessage(incoming())
+          && incoming().senderId == request.auth.uid
           && incoming().createdAt == request.time;
         allow update: if isValidId(groupId)
           && isValidId(messageId)
           && isVerified()
+          && isValidGroupMessage(incoming())
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().senderAvatar == existing().senderAvatar
+          && incoming().createdAt == existing().createdAt
           && request.auth.uid in get(/databases/$(database)/documents/groupChats/$(groupId)).data.memberIds
-          && incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
-          && incoming().reactions is map
-          && incoming().reactions.size() <= 30
-          && incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
-          && (!(request.auth.uid in incoming().reactions) || incoming().reactions[request.auth.uid] in ['like', 'love', 'haha', 'wow']);
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['reactions'])
+              && incoming().reactions is map
+              && incoming().reactions.size() <= 30
+              && incoming().reactions.diff(existing().get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
+              && (!(request.auth.uid in incoming().reactions) || incoming().reactions[request.auth.uid] in ['like', 'love', 'haha', 'wow'])) ||
+            (existing().senderId == request.auth.uid
+              && !('isRecalled' in existing() && existing().isRecalled == true)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'imageUrl', 'audioUrl', 'isRecalled'])
+              && incoming().isRecalled == true
+              && incoming().text == ''
+              && (!('imageUrl' in incoming()) || incoming().imageUrl == '')
+              && (!('audioUrl' in incoming()) || incoming().audioUrl == ''))
+          );
         allow delete: if false;
       }
     }

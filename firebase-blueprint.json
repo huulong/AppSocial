@@ -199,6 +199,18 @@
       },
       "required": ["authorId", "authorName", "authorAvatar", "text", "imageUrl", "theme", "visibility", "createdAt"]
     },
+    "StoryView": {
+      "title": "StoryView",
+      "description": "Unique view record per user on a story.",
+      "type": "object",
+      "properties": {
+        "viewerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "viewerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "viewerAvatar": { "type": "string", "maxLength": 500 },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["viewerId", "viewerName", "viewerAvatar", "viewedAt"]
+    },
     "Conversation": {
       "title": "Conversation",
       "description": "Direct 1-on-1 message thread.",
@@ -236,18 +248,23 @@
     },
     "DirectMessage": {
       "title": "DirectMessage",
-      "description": "Message, image, or call log inside a direct conversation.",
+      "description": "Message, image, voice audio, reply quote, or call log inside a direct conversation.",
       "type": "object",
       "properties": {
         "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "text": { "type": "string", "maxLength": 1000 },
         "imageUrl": { "type": "string", "maxLength": 500 },
+        "audioUrl": { "type": "string", "maxLength": 500 },
         "msgType": {
           "type": "string",
-          "enum": ["text", "image", "call_ended", "call_missed", "call_declined"]
+          "enum": ["text", "image", "audio", "call_ended", "call_missed", "call_declined"]
         },
         "callDurationSec": { "type": "integer" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToSenderName": { "type": "string", "maxLength": 80 },
+        "replyToText": { "type": "string", "maxLength": 240 },
+        "isRecalled": { "type": "boolean" },
         "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -285,7 +302,7 @@
     },
     "GroupMessage": {
       "title": "GroupMessage",
-      "description": "Message inside a group chat.",
+      "description": "Message inside a group chat supporting images, voice notes, replies, and recall.",
       "type": "object",
       "properties": {
         "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -293,7 +310,12 @@
         "senderAvatar": { "type": "string", "maxLength": 500 },
         "text": { "type": "string", "maxLength": 1000 },
         "imageUrl": { "type": "string", "maxLength": 500 },
-        "msgType": { "type": "string", "enum": ["text", "image"] },
+        "audioUrl": { "type": "string", "maxLength": 500 },
+        "msgType": { "type": "string", "enum": ["text", "image", "audio"] },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToSenderName": { "type": "string", "maxLength": 80 },
+        "replyToText": { "type": "string", "maxLength": 240 },
+        "isRecalled": { "type": "boolean" },
         "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -391,11 +413,11 @@
     },
     "MediaAsset": {
       "title": "MediaAsset",
-      "description": "Immutable compressed image payload uploaded by a user.",
+      "description": "Immutable compressed image or voice audio payload uploaded by a user.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "kind": { "type": "string", "enum": ["avatar", "cover", "story", "post", "chat"] },
+        "kind": { "type": "string", "enum": ["avatar", "cover", "story", "post", "chat", "audio"] },
         "dataUrl": { "type": "string", "minLength": 10, "maxLength": 260000 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -474,7 +496,11 @@
     },
     "/stories/{storyId}": {
       "schema": { "$ref": "#/entities/Story" },
-      "description": "Ephemeral user stories"
+      "description": "Ephemeral 24h user stories"
+    },
+    "/stories/{storyId}/views/{viewerId}": {
+      "schema": { "$ref": "#/entities/StoryView" },
+      "description": "Story viewer logs keyed by viewerId"
     },
     "/conversations/{convId}": {
       "schema": { "$ref": "#/entities/Conversation" },

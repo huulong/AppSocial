@@ -20,7 +20,7 @@ interface NotificationsViewProps {
   notifications: NotificationItem[];
   onNavigateProfile: (actorId: string) => void;
   onNavigateExplore: () => void;
-  onNavigateFeed: () => void;
+  onNavigateFeed: (postId?: string) => void;
   onNavigateChat?: (actorId: string, actorName: string, actorAvatar: string) => void;
 }
 
@@ -56,7 +56,7 @@ export function NotificationsView({
     } else if (notif.type === 'follow' || notif.type === 'friend_accept') {
       onNavigateProfile(notif.actorId);
     } else {
-      onNavigateFeed();
+      onNavigateFeed(notif.postId || undefined);
     }
   };
 
