@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import {
   CheckCircle2,
+  History,
   Shield,
   ShieldCheck,
   Trash2,
@@ -20,12 +21,15 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   APP_OPERATOR,
   AdminRecord,
+  AuditLogEntry,
   ContentReport,
   formatTimeAgo,
+  getPostImages,
   Post,
   PublicProfile,
   Story,
 } from '../types/social';
+import { deleteMediaByRefs } from '../utils/mediaUpload';
 import { Avatar } from './Avatar';
 
 interface OperatorPanelViewProps {
@@ -35,6 +39,7 @@ interface OperatorPanelViewProps {
   stories: Story[];
   reports: ContentReport[];
   admins: AdminRecord[];
+  auditLogs?: AuditLogEntry[];
   onSelectProfile: (uid: string) => void;
 }
 
@@ -45,22 +50,48 @@ export function OperatorPanelView({
   stories,
   reports,
   admins,
+  auditLogs = [],
   onSelectProfile,
 }: OperatorPanelViewProps) {
-  const [subTab, setSubTab] = useState<'reports' | 'content' | 'team'>(
+  const [subTab, setSubTab] = useState<'reports' | 'content' | 'team' | 'audit'>(
     'reports'
   );
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const pendingReports = reports.filter((r) => r.status === 'pending');
 
+  const recordAuditLog = async (
+    action: string,
+    targetType: AuditLogEntry['targetType'],
+    targetId: string,
+    summary: string
+  ) => {
+    const logId = `log_${Date.now()}_${currentUser.uid.slice(0, 5)}`;
+    try {
+      await setDoc(doc(db, 'auditLogs', logId), {
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName.slice(0, 80),
+        action: action.slice(0, 64),
+        targetType,
+        targetId: targetId.slice(0, 128),
+        summary: summary.slice(0, 240),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore silent audit failure so moderation action completes cleanly
+    }
+  };
+
   const handleResolveAndDeletePost = async (report: ContentReport) => {
     if (busyId) return;
     setBusyId(report.id);
+    const isUserReport = report.targetType === 'user';
     try {
       const batch = writeBatch(db);
-      const postStillExists = posts.some((p) => p.id === report.postId);
-      if (postStillExists) {
+      const targetPost = isUserReport
+        ? undefined
+        : posts.find((p) => p.id === report.postId);
+      if (targetPost) {
         batch.delete(doc(db, 'posts', report.postId));
         const authorExists = profiles.some((p) => p.uid === report.postAuthorId);
         if (authorExists) {
@@ -75,6 +106,17 @@ export function OperatorPanelView({
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
+      if (targetPost) {
+        await deleteMediaByRefs(getPostImages(targetPost));
+      }
+      await recordAuditLog(
+        isUserReport ? 'resolve_user_report' : 'remove_reported_post',
+        isUserReport ? 'user' : 'post',
+        isUserReport ? report.postAuthorId : report.postId,
+        isUserReport
+          ? `Đã xử lý báo cáo tài khoản ${report.postAuthorName}: ${report.reason}`
+          : `Đã gỡ bài viết của ${report.postAuthorName}: ${report.reason}`
+      );
     } catch (error) {
       handleFirestoreError(
         error,
@@ -94,6 +136,12 @@ export function OperatorPanelView({
         status: 'dismissed',
         updatedAt: serverTimestamp(),
       });
+      await recordAuditLog(
+        'dismiss_report',
+        'report',
+        reportId,
+        'Đã bỏ qua báo cáo vi phạm'
+      );
     } catch (error) {
       handleFirestoreError(
         error,
@@ -119,6 +167,13 @@ export function OperatorPanelView({
         });
       }
       await batch.commit();
+      await deleteMediaByRefs(getPostImages(post));
+      await recordAuditLog(
+        'moderator_delete_post',
+        'post',
+        post.id,
+        `Gỡ bài viết của ${post.authorName}`
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `posts/${post.id}`);
     } finally {
@@ -126,13 +181,20 @@ export function OperatorPanelView({
     }
   };
 
-  const handleModeratorDeleteStory = async (storyId: string) => {
+  const handleModeratorDeleteStory = async (story: Story) => {
     if (busyId) return;
-    setBusyId(storyId);
+    setBusyId(story.id);
     try {
-      await deleteDoc(doc(db, 'stories', storyId));
+      await deleteDoc(doc(db, 'stories', story.id));
+      await deleteMediaByRefs([story.imageUrl]);
+      await recordAuditLog(
+        'moderator_delete_story',
+        'story',
+        story.id,
+        `Gỡ khoảnh khắc của ${story.authorName}`
+      );
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `stories/${storyId}`);
+      handleFirestoreError(error, OperationType.DELETE, `stories/${story.id}`);
     } finally {
       setBusyId(null);
     }
@@ -149,6 +211,12 @@ export function OperatorPanelView({
         assignedBy: currentUser.uid,
         createdAt: serverTimestamp(),
       });
+      await recordAuditLog(
+        'grant_moderator',
+        'admin',
+        person.uid,
+        `Cấp quyền kiểm duyệt viên cho ${person.displayName}`
+      );
     } catch (error) {
       handleFirestoreError(
         error,
@@ -165,6 +233,12 @@ export function OperatorPanelView({
     setBusyId(adminUid);
     try {
       await deleteDoc(doc(db, 'admins', adminUid));
+      await recordAuditLog(
+        'revoke_moderator',
+        'admin',
+        adminUid,
+        `Thu hồi quyền kiểm duyệt viên (${adminUid})`
+      );
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `admins/${adminUid}`);
     } finally {
@@ -196,11 +270,11 @@ export function OperatorPanelView({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setSubTab('reports')}
-              className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                 subTab === 'reports'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -211,7 +285,7 @@ export function OperatorPanelView({
             <button
               type="button"
               onClick={() => setSubTab('content')}
-              className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                 subTab === 'content'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -222,13 +296,24 @@ export function OperatorPanelView({
             <button
               type="button"
               onClick={() => setSubTab('team')}
-              className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                 subTab === 'team'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
               Đội ngũ
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('audit')}
+              className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                subTab === 'audit'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Nhật ký ({auditLogs.length})
             </button>
           </div>
         </div>
@@ -285,7 +370,9 @@ export function OperatorPanelView({
             </div>
           ) : (
             <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {reports.map((rep) => (
+              {reports.map((rep) => {
+                const isUserReport = rep.targetType === 'user';
+                return (
                 <li
                   key={rep.id}
                   className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -295,10 +382,16 @@ export function OperatorPanelView({
                       <span className="font-semibold text-slate-900 dark:text-slate-100">
                         {rep.reporterName}
                       </span>
-                      <span>báo cáo bài của</span>
-                      <span className="font-semibold text-slate-900 dark:text-slate-100">
-                        {rep.postAuthorName}
+                      <span>
+                        {isUserReport ? 'báo cáo tài khoản' : 'báo cáo bài của'}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectProfile(rep.postAuthorId)}
+                        className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#0066D6] dark:hover:text-sky-400 cursor-pointer"
+                      >
+                        {rep.postAuthorName}
+                      </button>
                       <span aria-hidden="true">·</span>
                       <span>{formatTimeAgo(rep.createdAt)}</span>
                       <span aria-hidden="true">·</span>
@@ -314,7 +407,9 @@ export function OperatorPanelView({
                         {rep.status === 'pending'
                           ? 'Chờ xử lý'
                           : rep.status === 'resolved'
-                            ? 'Đã gỡ bài'
+                            ? isUserReport
+                              ? 'Đã xử lý'
+                              : 'Đã gỡ bài'
                             : 'Đã bỏ qua'}
                       </span>
                     </div>
@@ -337,7 +432,7 @@ export function OperatorPanelView({
                         className="min-h-[40px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                        <span>Gỡ bài &amp; Đóng</span>
+                        <span>{isUserReport ? 'Xác nhận xử lý' : 'Gỡ bài & Đóng'}</span>
                       </button>
                       <button
                         type="button"
@@ -351,7 +446,8 @@ export function OperatorPanelView({
                     </div>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -442,7 +538,7 @@ export function OperatorPanelView({
                     <button
                       type="button"
                       disabled={busyId === st.id}
-                      onClick={() => handleModeratorDeleteStory(st.id)}
+                      onClick={() => handleModeratorDeleteStory(st)}
                       className="min-h-[40px] px-3 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
@@ -532,6 +628,49 @@ export function OperatorPanelView({
               );
             })}
           </ul>
+        </div>
+      )}
+
+      {/* Audit Log Tab */}
+      {subTab === 'audit' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
+            <History className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
+            <h2 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
+              Nhật ký kiểm duyệt (bất biến)
+            </h2>
+          </div>
+          {auditLogs.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              Chưa có thao tác kiểm duyệt nào được ghi nhận.
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+              {auditLogs.map((log) => (
+                <li
+                  key={log.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {log.actorName}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono text-[11px] text-[#0066D6] dark:text-sky-400">
+                        {log.action}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatTimeAgo(log.createdAt)}</span>
+                    </div>
+                    <p className="text-sm text-slate-800 dark:text-slate-200 break-words">
+                      {log.summary}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>

@@ -14,6 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  BarChart3,
   Bookmark,
   Check,
   ChevronLeft,
@@ -23,6 +24,7 @@ import {
   Flag,
   Heart,
   Image as ImageIcon,
+  Lock,
   MessageCircle,
   Pencil,
   Repeat2,
@@ -37,13 +39,22 @@ import {
   getPostImages,
   Post,
   PostComment,
+  PostPollVote,
   POST_TOPICS,
   PostTopic,
+  PostVisibility,
   PublicProfile,
   REACTION_OPTIONS,
   ReactionType,
   SharedPostSnapshot,
 } from '../types/social';
+import { deleteMediaByRefs } from '../utils/mediaUpload';
+import { containsBlockedKeywords, extractHashtags } from '../utils/moderation';
+import {
+  addPostCommentTransaction,
+  deletePostCommentTransaction,
+  togglePostReactionTransaction,
+} from '../utils/transactions';
 import { Avatar } from './Avatar';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import {
@@ -58,10 +69,12 @@ interface PostCardProps {
   post: Post;
   currentUser: PublicProfile;
   profiles?: PublicProfile[];
+  blockedIds?: Set<string>;
   isBookmarked: boolean;
   isOperator?: boolean;
   highlighted?: boolean;
   onSelectAuthor: (uid: string) => void;
+  onSelectHashtag?: (tag: string) => void;
   onBookmarkChanged: (postId: string, saved: boolean) => void;
 }
 
@@ -82,10 +95,12 @@ export function PostCard({
   post,
   currentUser,
   profiles = [],
+  blockedIds,
   isBookmarked,
   isOperator = false,
   highlighted = false,
   onSelectAuthor,
+  onSelectHashtag,
   onBookmarkChanged,
 }: PostCardProps) {
   const [myReaction, setMyReaction] = useState<ReactionType | null>(null);
@@ -100,9 +115,14 @@ export function PostCard({
     query: string;
   } | null>(null);
   const [submittingComment, setSubmittingComment] = useState(false);
+  const [commentWarning, setCommentWarning] = useState('');
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editCommentText, setEditCommentText] = useState('');
+  const [savingCommentEdit, setSavingCommentEdit] = useState(false);
 
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState(post.text);
+  const [editWarning, setEditWarning] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [reportOpen, setReportOpen] = useState(false);
@@ -112,10 +132,12 @@ export function PostCard({
   const [repostOpen, setRepostOpen] = useState(false);
   const [repostCaption, setRepostCaption] = useState('');
   const [repostTopic, setRepostTopic] = useState<PostTopic>(post.topic);
-  const [repostVisibility, setRepostVisibility] = useState<'public' | 'followers'>('public');
+  const [repostVisibility, setRepostVisibility] = useState<PostVisibility>('public');
   const [submittingRepost, setSubmittingRepost] = useState(false);
   const [copied, setCopied] = useState(false);
   const [repostedToast, setRepostedToast] = useState(false);
+  const [pollVotes, setPollVotes] = useState<PostPollVote[]>([]);
+  const [votingPoll, setVotingPoll] = useState(false);
 
   const [lightboxState, setLightboxState] = useState<{
     images: string[];
@@ -177,20 +199,47 @@ export function PostCard({
     return unsubscribe;
   }, [commentsOpen, post.id]);
 
-  // Organize comments into top-level and threaded replies
+  // Subscribe to poll votes if post contains a poll
+  const hasPoll = Boolean(
+    post.pollQuestion &&
+      Array.isArray(post.pollOptions) &&
+      post.pollOptions.length >= 2
+  );
+  useEffect(() => {
+    if (!hasPoll) {
+      setPollVotes([]);
+      return;
+    }
+    const votesPath = `posts/${post.id}/pollVotes`;
+    const unsubscribe = onSnapshot(
+      query(collection(db, votesPath), limit(200)),
+      (snap) => {
+        setPollVotes(snap.docs.map((d) => d.data() as PostPollVote));
+      },
+      () => {
+        // Ignore transient poll read failures
+      }
+    );
+    return unsubscribe;
+  }, [hasPoll, post.id]);
+
+  const hashtags = useMemo(() => extractHashtags(post.text), [post.text]);
+
+  // Organize comments into top-level and threaded replies (excluding blocked authors)
   const { topComments, repliesByParent } = useMemo(() => {
+    const visibleList = comments.filter((c) => !blockedIds?.has(c.authorId));
     const topIds = new Set<string>();
     const tops: PostComment[] = [];
     const repliesMap = new Map<string, PostComment[]>();
 
-    comments.forEach((c) => {
+    visibleList.forEach((c) => {
       if (!c.parentCommentId) {
         topIds.add(c.id);
         tops.push(c);
       }
     });
 
-    comments.forEach((c) => {
+    visibleList.forEach((c) => {
       if (c.parentCommentId) {
         if (topIds.has(c.parentCommentId)) {
           const arr = repliesMap.get(c.parentCommentId) || [];
@@ -203,55 +252,24 @@ export function PostCard({
     });
 
     return { topComments: tops, repliesByParent: repliesMap };
-  }, [comments]);
+  }, [comments, blockedIds]);
 
   const handleReact = async (type: ReactionType) => {
     setShowReactionPicker(false);
-    const reactionRef = doc(db, 'posts', post.id, 'reactions', currentUser.uid);
-    const postRef = doc(db, 'posts', post.id);
+    const prev = myReaction;
+    setMyReaction(prev === type ? null : type);
 
     try {
-      if (myReaction === type) {
-        setMyReaction(null);
-        const batch = writeBatch(db);
-        batch.delete(reactionRef);
-        batch.update(postRef, {
-          likesCount: increment(-1),
-          updatedAt: serverTimestamp(),
-        });
-        await batch.commit();
-      } else if (myReaction) {
-        setMyReaction(type);
-        await updateDoc(reactionRef, { type });
-      } else {
-        setMyReaction(type);
-        const batch = writeBatch(db);
-        batch.set(reactionRef, {
-          userId: currentUser.uid,
-          userName: currentUser.displayName.slice(0, 80),
-          type,
-          createdAt: serverTimestamp(),
-        });
-        batch.update(postRef, {
-          likesCount: increment(1),
-          updatedAt: serverTimestamp(),
-        });
-        if (post.authorId !== currentUser.uid) {
-          const notifId = `n_${Date.now()}_${currentUser.uid.slice(0, 5)}`;
-          batch.set(doc(db, 'users', post.authorId, 'notifications', notifId), {
-            actorId: currentUser.uid,
-            actorName: currentUser.displayName.slice(0, 80),
-            actorAvatar: currentUser.avatarUrl.slice(0, 500),
-            type: 'like',
-            postId: post.id,
-            preview: (post.text || 'đã bày tỏ cảm xúc về bài viết của bạn').slice(0, 120),
-            read: false,
-            createdAt: serverTimestamp(),
-          });
-        }
-        await batch.commit();
-      }
+      const next = await togglePostReactionTransaction({
+        postId: post.id,
+        postAuthorId: post.authorId,
+        postText: post.text,
+        currentUser,
+        type,
+      });
+      setMyReaction(next);
     } catch (error) {
+      setMyReaction(prev);
       handleFirestoreError(
         error,
         OperationType.WRITE,
@@ -304,7 +322,12 @@ export function PostCard({
     e.preventDefault();
     const trimmed = commentText.trim().slice(0, 600);
     if (!trimmed || submittingComment) return;
+    if (containsBlockedKeywords(trimmed)) {
+      setCommentWarning('Bình luận chứa từ ngữ không phù hợp tiêu chuẩn cộng đồng.');
+      return;
+    }
 
+    setCommentWarning('');
     setSubmittingComment(true);
     const commentId = `c_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
     const mentions = extractMentionedUids(trimmed, profiles);
@@ -313,75 +336,17 @@ export function PostCard({
     const replyToName = replyTarget?.name?.slice(0, 80) || '';
 
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'posts', post.id, 'comments', commentId), {
-        authorId: currentUser.uid,
-        authorName: currentUser.displayName.slice(0, 80),
-        authorAvatar: currentUser.avatarUrl.slice(0, 500),
+      await addPostCommentTransaction({
+        postId: post.id,
+        postAuthorId: post.authorId,
+        commentId,
+        currentUser,
         text: trimmed,
         parentCommentId,
         replyToUserId,
         replyToName,
         mentions,
-        createdAt: serverTimestamp(),
       });
-      batch.update(doc(db, 'posts', post.id), {
-        commentsCount: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-
-      const notifiedUsers = new Set<string>([currentUser.uid]);
-      const nowMs = Date.now();
-
-      if (replyToUserId && !notifiedUsers.has(replyToUserId)) {
-        notifiedUsers.add(replyToUserId);
-        const notifId = `n_${nowMs}_r_${currentUser.uid.slice(0, 4)}`;
-        batch.set(doc(db, 'users', replyToUserId, 'notifications', notifId), {
-          actorId: currentUser.uid,
-          actorName: currentUser.displayName.slice(0, 80),
-          actorAvatar: currentUser.avatarUrl.slice(0, 500),
-          type: 'reply',
-          postId: post.id,
-          preview: trimmed.slice(0, 120),
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-      }
-
-      if (!notifiedUsers.has(post.authorId)) {
-        notifiedUsers.add(post.authorId);
-        const notifId = `n_${nowMs}_c_${currentUser.uid.slice(0, 4)}`;
-        batch.set(doc(db, 'users', post.authorId, 'notifications', notifId), {
-          actorId: currentUser.uid,
-          actorName: currentUser.displayName.slice(0, 80),
-          actorAvatar: currentUser.avatarUrl.slice(0, 500),
-          type: 'comment',
-          postId: post.id,
-          preview: trimmed.slice(0, 120),
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-      }
-
-      mentions
-        .filter((mUid) => !notifiedUsers.has(mUid))
-        .slice(0, 5)
-        .forEach((mUid, idx) => {
-          notifiedUsers.add(mUid);
-          const notifId = `n_${nowMs}_m${idx}_${currentUser.uid.slice(0, 4)}`;
-          batch.set(doc(db, 'users', mUid, 'notifications', notifId), {
-            actorId: currentUser.uid,
-            actorName: currentUser.displayName.slice(0, 80),
-            actorAvatar: currentUser.avatarUrl.slice(0, 500),
-            type: 'mention',
-            postId: post.id,
-            preview: trimmed.slice(0, 120),
-            read: false,
-            createdAt: serverTimestamp(),
-          });
-        });
-
-      await batch.commit();
       setCommentText('');
       setReplyTarget(null);
       setMentionState(null);
@@ -397,15 +362,39 @@ export function PostCard({
     }
   };
 
-  const handleDeleteComment = async (commentId: string) => {
+  const handleSaveCommentEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCommentId || savingCommentEdit) return;
+    const trimmed = editCommentText.trim().slice(0, 600);
+    if (!trimmed) return;
+    if (containsBlockedKeywords(trimmed)) {
+      setCommentWarning('Bình luận chứa từ ngữ không phù hợp tiêu chuẩn cộng đồng.');
+      return;
+    }
+
+    setCommentWarning('');
+    setSavingCommentEdit(true);
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'posts', post.id, 'comments', commentId));
-      batch.update(doc(db, 'posts', post.id), {
-        commentsCount: increment(-1),
+      await updateDoc(doc(db, 'posts', post.id, 'comments', editingCommentId), {
+        text: trimmed,
         updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      setEditingCommentId(null);
+      setEditCommentText('');
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `posts/${post.id}/comments/${editingCommentId}`
+      );
+    } finally {
+      setSavingCommentEdit(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    try {
+      await deletePostCommentTransaction(post.id, commentId);
     } catch (error) {
       handleFirestoreError(
         error,
@@ -418,8 +407,13 @@ export function PostCard({
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = editText.trim().slice(0, 2000);
-    if (!trimmed || savingEdit) return;
+    if ((!trimmed && !post.sharedPost) || savingEdit) return;
+    if (containsBlockedKeywords(trimmed)) {
+      setEditWarning('Nội dung chứa từ ngữ không phù hợp tiêu chuẩn cộng đồng.');
+      return;
+    }
 
+    setEditWarning('');
     setSavingEdit(true);
     try {
       await updateDoc(doc(db, 'posts', post.id), {
@@ -434,8 +428,43 @@ export function PostCard({
     }
   };
 
+  const handleVotePoll = async (optionIndex: number) => {
+    if (!hasPoll || votingPoll) return;
+    setVotingPoll(true);
+    const voteRef = doc(db, 'posts', post.id, 'pollVotes', currentUser.uid);
+    const existingVote = pollVotes.find((v) => v.voterId === currentUser.uid);
+    try {
+      if (existingVote) {
+        if (existingVote.optionIndex === optionIndex) {
+          await deleteDoc(voteRef);
+        } else {
+          await updateDoc(voteRef, {
+            optionIndex,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else {
+        await setDoc(voteRef, {
+          voterId: currentUser.uid,
+          optionIndex,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `posts/${post.id}/pollVotes/${currentUser.uid}`
+      );
+    } finally {
+      setVotingPoll(false);
+    }
+  };
+
   const handleDeletePost = async () => {
     try {
+      const mediaRefs = getPostImages(post);
       const batch = writeBatch(db);
       batch.delete(doc(db, 'posts', post.id));
       batch.update(doc(db, 'publicProfiles', post.authorId), {
@@ -443,6 +472,7 @@ export function PostCard({
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
+      await deleteMediaByRefs(mediaRefs);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `posts/${post.id}`);
     }
@@ -494,7 +524,9 @@ export function PostCard({
 
   const handleCopyShare = async () => {
     setShareMenuOpen(false);
-    const deepLink = `${window.location.origin}/?post=${encodeURIComponent(post.id)}`;
+    const deepLink = `${window.location.origin}${window.location.pathname}?post=${encodeURIComponent(
+      post.id
+    )}`;
     try {
       await navigator.clipboard.writeText(deepLink);
       setCopied(true);
@@ -645,6 +677,8 @@ export function PostCard({
 
   const renderCommentItem = (c: PostComment, isReply = false) => {
     const canDelete = c.authorId === currentUser.uid || isOwner || isOperator;
+    const isCommentOwner = c.authorId === currentUser.uid;
+    const isEditingThis = editingCommentId === c.id;
     return (
       <div
         key={c.id}
@@ -654,7 +688,7 @@ export function PostCard({
             : 'bg-slate-50 dark:bg-slate-800/90'
         }`}
       >
-        <div className="flex items-start gap-2.5 min-w-0">
+        <div className="flex items-start gap-2.5 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => onSelectAuthor(c.authorId)}
@@ -662,7 +696,7 @@ export function PostCard({
           >
             <Avatar src={c.authorAvatar} name={c.authorName} size="sm" />
           </button>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <button
                 type="button"
@@ -676,15 +710,48 @@ export function PostCard({
               </span>
               <span className="text-slate-500 dark:text-slate-400">
                 {formatTimeAgo(c.createdAt)}
+                {c.updatedAt ? ' (đã sửa)' : ''}
               </span>
             </div>
-            <p className="text-slate-800 dark:text-slate-200 mt-0.5 break-words leading-snug">
-              <MentionText
-                text={c.text}
-                profiles={profiles}
-                onSelectProfile={onSelectAuthor}
-              />
-            </p>
+
+            {isEditingThis ? (
+              <form onSubmit={handleSaveCommentEdit} className="mt-1.5 flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={editCommentText}
+                  onChange={(e) => setEditCommentText(e.target.value.slice(0, 600))}
+                  maxLength={600}
+                  autoFocus
+                  className="flex-1 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#0066D6] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!editCommentText.trim() || savingCommentEdit}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-[#0066D6] text-white text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                >
+                  Lưu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCommentId(null);
+                    setEditCommentText('');
+                  }}
+                  className="min-h-[34px] px-2 rounded-lg text-xs text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  Hủy
+                </button>
+              </form>
+            ) : (
+              <p className="text-slate-800 dark:text-slate-200 mt-0.5 break-words leading-snug">
+                <MentionText
+                  text={c.text}
+                  profiles={profiles}
+                  onSelectProfile={onSelectAuthor}
+                />
+              </p>
+            )}
+
             <div className="mt-1 flex items-center gap-3">
               <button
                 type="button"
@@ -694,6 +761,20 @@ export function PostCard({
                 <CornerDownRight className="w-3 h-3" aria-hidden="true" />
                 <span>Trả lời</span>
               </button>
+              {isCommentOwner && !isEditingThis && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCommentId(c.id);
+                    setEditCommentText(c.text);
+                    setCommentWarning('');
+                  }}
+                  className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-[#0066D6] dark:hover:text-sky-400 inline-flex items-center gap-1 cursor-pointer py-0.5"
+                >
+                  <Pencil className="w-3 h-3" aria-hidden="true" />
+                  <span>Sửa</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -744,6 +825,15 @@ export function PostCard({
                 <span>{formatTimeAgo(post.createdAt)}</span>
                 <span aria-hidden="true">·</span>
                 <span>{post.topic}</span>
+                {post.visibility !== 'public' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium">
+                      <Lock className="w-3 h-3" aria-hidden="true" />
+                      {post.visibility === 'private' ? 'Chỉ mình tôi' : 'Người theo dõi'}
+                    </span>
+                  </>
+                )}
                 {post.mood && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -841,15 +931,26 @@ export function PostCard({
           <form onSubmit={handleSaveEdit} className="space-y-2.5">
             <textarea
               value={editText}
-              onChange={(e) => setEditText(e.target.value.slice(0, 2000))}
+              onChange={(e) => {
+                setEditText(e.target.value.slice(0, 2000));
+                if (editWarning) setEditWarning('');
+              }}
               rows={3}
               maxLength={2000}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-[15px] text-slate-900 dark:text-slate-100 focus:border-[#0066D6] focus:outline-none"
             />
+            {editWarning && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                {editWarning}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setEditing(false)}
+                onClick={() => {
+                  setEditing(false);
+                  setEditWarning('');
+                }}
                 className="min-h-[40px] px-3.5 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Hủy
@@ -865,13 +966,29 @@ export function PostCard({
           </form>
         ) : (
           post.text && (
-            <p className="text-[15px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-wrap break-words">
-              <MentionText
-                text={post.text}
-                profiles={profiles}
-                onSelectProfile={onSelectAuthor}
-              />
-            </p>
+            <div className="space-y-2">
+              <p className="text-[15px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-wrap break-words">
+                <MentionText
+                  text={post.text}
+                  profiles={profiles}
+                  onSelectProfile={onSelectAuthor}
+                />
+              </p>
+              {hashtags.length > 0 && onSelectHashtag && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {hashtags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => onSelectHashtag(tag)}
+                      className="text-xs font-semibold text-[#0066D6] dark:text-sky-400 hover:underline cursor-pointer"
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )
         )}
 
@@ -880,6 +997,78 @@ export function PostCard({
 
         {/* Optional Inline Video Player */}
         {post.videoUrl && <VideoPlayer url={post.videoUrl} />}
+
+        {/* Optional Interactive Poll */}
+        {hasPoll && post.pollOptions && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex items-start gap-2">
+              <BarChart3
+                className="w-4 h-4 text-[#0066D6] dark:text-sky-400 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <h4 className="font-display font-bold text-sm sm:text-[15px] text-slate-900 dark:text-slate-100 leading-snug">
+                {post.pollQuestion}
+              </h4>
+            </div>
+
+            <div className="space-y-2">
+              {(() => {
+                const totalVotes = pollVotes.length;
+                const myVote = pollVotes.find(
+                  (v) => v.voterId === currentUser.uid
+                );
+                return post.pollOptions.map((optLabel, idx) => {
+                  const count = pollVotes.filter(
+                    (v) => v.optionIndex === idx
+                  ).length;
+                  const pct =
+                    totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                  const isSelected = myVote?.optionIndex === idx;
+
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled={votingPoll}
+                      onClick={() => handleVotePoll(idx)}
+                      className={`relative w-full min-h-[44px] rounded-xl border overflow-hidden text-left px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-[#0066D6] dark:border-sky-500 bg-white dark:bg-slate-900'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{ width: `${pct}%` }}
+                        className={`absolute inset-y-0 left-0 transition-all duration-300 ${
+                          isSelected
+                            ? 'bg-[#0066D6]/18 dark:bg-sky-500/25'
+                            : 'bg-slate-200/70 dark:bg-slate-700/60'
+                        }`}
+                      />
+                      <span className="relative z-10 flex items-center gap-2 min-w-0 text-sm font-medium text-slate-900 dark:text-slate-100">
+                        {isSelected && (
+                          <Check
+                            className="w-4 h-4 text-[#0066D6] dark:text-sky-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">{optLabel}</span>
+                      </span>
+                      <span className="relative z-10 text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
+                        {pct}% ({count})
+                      </span>
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {pollVotes.length} lượt bình chọn · Nhấn để chọn, đổi hoặc bỏ chọn
+            </p>
+          </div>
+        )}
 
         {/* Embedded Shared/Reposted Post Card */}
         {post.sharedPost && (
@@ -1150,6 +1339,11 @@ export function PostCard({
                 <Send className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </form>
+            {commentWarning && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 font-medium px-1">
+                {commentWarning}
+              </p>
+            )}
           </div>
         </div>
       </article>
@@ -1228,12 +1422,12 @@ export function PostCard({
                   aria-label="Quyền riêng tư"
                   value={repostVisibility}
                   onChange={(e) =>
-                    setRepostVisibility(e.target.value as 'public' | 'followers')
+                    setRepostVisibility(e.target.value as PostVisibility)
                   }
                   className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200"
                 >
                   <option value="public">Công khai</option>
-                  <option value="followers">Chỉ mình tôi</option>
+                  <option value="private">Chỉ mình tôi</option>
                 </select>
               </div>
 

@@ -29,6 +29,15 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Lint Firestore security rules
+        run: npm run test:rules
+
+      - name: Run Vitest suite
+        run: npm test
+
       - name: Build static site
         run: npm run build
 

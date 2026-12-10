@@ -11,16 +11,22 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  Ban,
   Check,
   CheckCheck,
   CornerUpLeft,
+  FolderOpen,
+  Forward,
   Image as ImageIcon,
   LogOut,
   MessageSquare,
   Mic,
+  Pencil,
   Phone,
   PhoneMissed,
   PhoneOff,
+  Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Search,
@@ -49,7 +55,11 @@ import {
   REACTION_OPTIONS,
   ReactionType,
 } from '../types/social';
-import { uploadAudioToMedia, uploadImageToMedia } from '../utils/mediaUpload';
+import {
+  deleteMediaByRefs,
+  uploadAudioToMedia,
+  uploadImageToMedia,
+} from '../utils/mediaUpload';
 import {
   isSoundEnabled,
   setSoundEnabled,
@@ -65,6 +75,7 @@ interface MessagesViewProps {
   conversations: Conversation[];
   groupChats: GroupChat[];
   presenceMap: Map<string, PresenceRecord>;
+  blockedIds?: Set<string>;
   initialTargetUser?: PublicProfile | null;
   initialGroupId?: string | null;
   onActiveConvChange?: (convId: string | null) => void;
@@ -88,6 +99,7 @@ export function MessagesView({
   conversations,
   groupChats,
   presenceMap,
+  blockedIds,
   initialTargetUser,
   initialGroupId,
   onActiveConvChange,
@@ -117,6 +129,8 @@ export function MessagesView({
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [openReactionMsgId, setOpenReactionMsgId] = useState<string | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
+  const [sharedMediaFilter, setSharedMediaFilter] = useState<'all' | 'image' | 'audio'>('all');
 
   // Reply, Search, & Voice Note states
   const [replyTarget, setReplyTarget] = useState<{
@@ -142,6 +156,17 @@ export function MessagesView({
   const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [addMemberUid, setAddMemberUid] = useState('');
   const [groupActionBusy, setGroupActionBusy] = useState(false);
+  const [editingGroupName, setEditingGroupName] = useState(false);
+  const [groupNameDraft, setGroupNameDraft] = useState('');
+
+  // Pin & Forward states
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [forwardSource, setForwardSource] = useState<{
+    text: string;
+    imageUrl?: string;
+    audioUrl?: string;
+  } | null>(null);
+  const [forwardingId, setForwardingId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -376,8 +401,11 @@ export function MessagesView({
   }, [activeGroup, currentUser.uid]);
 
   const otherPeople = useMemo(
-    () => profiles.filter((p) => p.uid !== currentUser.uid),
-    [profiles, currentUser.uid]
+    () =>
+      profiles.filter(
+        (p) => p.uid !== currentUser.uid && !blockedIds?.has(p.uid)
+      ),
+    [profiles, currentUser.uid, blockedIds]
   );
 
   // Unified sorted chat threads list
@@ -389,6 +417,11 @@ export function MessagesView({
 
     if (chatFilter === 'all' || chatFilter === 'direct') {
       conversations.forEach((conv) => {
+        const otherId =
+          conv.participantAId === currentUser.uid
+            ? conv.participantBId
+            : conv.participantAId;
+        if (blockedIds?.has(otherId)) return;
         items.push({
           kind: 'direct',
           updatedMs: conv.updatedAt?.toMillis?.() ?? 0,
@@ -409,7 +442,7 @@ export function MessagesView({
 
     items.sort((a, b) => b.updatedMs - a.updatedMs);
     return items;
-  }, [conversations, groupChats, chatFilter]);
+  }, [conversations, groupChats, chatFilter, blockedIds, currentUser.uid]);
 
   const selectConversation = (conv: Conversation) => {
     unlockAudio();
@@ -525,6 +558,11 @@ export function MessagesView({
     imageUrlVal: string;
     audioUrlVal: string;
   }) => {
+    if (activeTarget && !activeGroup && blockedIds?.has(activeTarget.uid)) {
+      setUploadError('Bạn đã chặn người dùng này.');
+      return;
+    }
+
     const trimmed = opts.textVal.trim().slice(0, 1000);
     const cleanImg = opts.imageUrlVal.trim().slice(0, 500);
     const cleanAudio = opts.audioUrlVal.trim().slice(0, 500);
@@ -668,6 +706,7 @@ export function MessagesView({
 
   const handleStartRecording = async () => {
     if (recording || uploadingAudio || sending) return;
+    if (activeTarget && !activeGroup && blockedIds?.has(activeTarget.uid)) return;
     setUploadError('');
     if (
       typeof navigator === 'undefined' ||
@@ -781,6 +820,28 @@ export function MessagesView({
     }
   };
 
+  const getMessagePreviewText = (msg: {
+    text: string;
+    imageUrl?: string;
+    audioUrl?: string;
+  }) => {
+    if (msg.text?.trim()) return msg.text.trim().slice(0, 240);
+    if (msg.audioUrl) return '🎤 Tin nhắn thoại';
+    if (msg.imageUrl) return '📷 Hình ảnh';
+    return 'Tin nhắn';
+  };
+
+  const scrollToMessage = (msgId: string) => {
+    const el = document.getElementById(`msg-${msgId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedMsgId(msgId);
+      window.setTimeout(() => {
+        setHighlightedMsgId((prev) => (prev === msgId ? null : prev));
+      }, 1800);
+    }
+  };
+
   const startReplyTo = (msg: {
     id: string;
     senderName: string;
@@ -788,17 +849,10 @@ export function MessagesView({
     imageUrl?: string;
     audioUrl?: string;
   }) => {
-    const preview = msg.text?.trim()
-      ? msg.text.trim().slice(0, 120)
-      : msg.audioUrl
-        ? '🎤 Tin nhắn thoại'
-        : msg.imageUrl
-          ? '📷 Hình ảnh'
-          : 'Tin nhắn';
     setReplyTarget({
       id: msg.id,
       senderName: msg.senderName,
-      preview,
+      preview: getMessagePreviewText(msg).slice(0, 120),
     });
     window.setTimeout(() => composerInputRef.current?.focus(), 40);
   };
@@ -806,12 +860,22 @@ export function MessagesView({
   const handleRecallDirectMessage = async (msg: DirectMessage) => {
     if (!activeConvId || msg.senderId !== currentUser.uid || msg.isRecalled) return;
     try {
+      const mediaRefs = [msg.imageUrl, msg.audioUrl];
       await updateDoc(doc(db, 'conversations', activeConvId, 'messages', msg.id), {
         text: '',
         imageUrl: '',
         audioUrl: '',
         isRecalled: true,
       });
+      if (existingConv?.pinnedMessageId === msg.id) {
+        await updateDoc(doc(db, 'conversations', activeConvId), {
+          pinnedMessageId: '',
+          pinnedText: '',
+          pinnedSenderName: '',
+          pinnedBy: '',
+        });
+      }
+      await deleteMediaByRefs(mediaRefs);
     } catch (error) {
       handleFirestoreError(
         error,
@@ -824,18 +888,219 @@ export function MessagesView({
   const handleRecallGroupMessage = async (msg: GroupMessage) => {
     if (!activeGroup || msg.senderId !== currentUser.uid || msg.isRecalled) return;
     try {
+      const mediaRefs = [msg.imageUrl, msg.audioUrl];
       await updateDoc(doc(db, 'groupChats', activeGroup.id, 'messages', msg.id), {
         text: '',
         imageUrl: '',
         audioUrl: '',
         isRecalled: true,
       });
+      if (activeGroup.pinnedMessageId === msg.id) {
+        await updateDoc(doc(db, 'groupChats', activeGroup.id), {
+          pinnedMessageId: '',
+          pinnedText: '',
+          pinnedSenderName: '',
+          pinnedBy: '',
+        });
+      }
+      await deleteMediaByRefs(mediaRefs);
     } catch (error) {
       handleFirestoreError(
         error,
         OperationType.UPDATE,
         `groupChats/${activeGroup.id}/messages/${msg.id}`
       );
+    }
+  };
+
+  const handlePinDirectMessage = async (msg: DirectMessage) => {
+    if (!activeConvId || !existingConv || msg.isRecalled) return;
+    const isAlreadyPinned = existingConv.pinnedMessageId === msg.id;
+    try {
+      await updateDoc(doc(db, 'conversations', activeConvId), {
+        pinnedMessageId: isAlreadyPinned ? '' : msg.id.slice(0, 128),
+        pinnedText: isAlreadyPinned ? '' : getMessagePreviewText(msg),
+        pinnedSenderName: isAlreadyPinned ? '' : msg.senderName.slice(0, 80),
+        pinnedBy: isAlreadyPinned ? '' : currentUser.uid,
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `conversations/${activeConvId}`
+      );
+    }
+  };
+
+  const handlePinGroupMessage = async (msg: GroupMessage) => {
+    if (!activeGroup || msg.isRecalled) return;
+    const isAlreadyPinned = activeGroup.pinnedMessageId === msg.id;
+    try {
+      await updateDoc(doc(db, 'groupChats', activeGroup.id), {
+        pinnedMessageId: isAlreadyPinned ? '' : msg.id.slice(0, 128),
+        pinnedText: isAlreadyPinned ? '' : getMessagePreviewText(msg),
+        pinnedSenderName: isAlreadyPinned ? '' : msg.senderName.slice(0, 80),
+        pinnedBy: isAlreadyPinned ? '' : currentUser.uid,
+      });
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `groupChats/${activeGroup.id}`
+      );
+    }
+  };
+
+  const handleUnpinActiveThread = async () => {
+    if (activeGroup) {
+      try {
+        await updateDoc(doc(db, 'groupChats', activeGroup.id), {
+          pinnedMessageId: '',
+          pinnedText: '',
+          pinnedSenderName: '',
+          pinnedBy: '',
+        });
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.UPDATE,
+          `groupChats/${activeGroup.id}`
+        );
+      }
+      return;
+    }
+    if (activeConvId && existingConv) {
+      try {
+        await updateDoc(doc(db, 'conversations', activeConvId), {
+          pinnedMessageId: '',
+          pinnedText: '',
+          pinnedSenderName: '',
+          pinnedBy: '',
+        });
+      } catch (error) {
+        handleFirestoreError(
+          error,
+          OperationType.UPDATE,
+          `conversations/${activeConvId}`
+        );
+      }
+    }
+  };
+
+  const handleForwardToPerson = async (target: PublicProfile) => {
+    if (!forwardSource || forwardingId) return;
+    setForwardingId(`u_${target.uid}`);
+
+    const convId = getConversationId(currentUser.uid, target.uid);
+    const convExisting = conversations.find((c) => c.id === convId);
+    const cleanText = (forwardSource.text || '').trim().slice(0, 1000);
+    const cleanImg = (forwardSource.imageUrl || '').trim().slice(0, 500);
+    const cleanAudio = (forwardSource.audioUrl || '').trim().slice(0, 500);
+    const summary = cleanAudio
+      ? '🎤 Tin nhắn thoại (chuyển tiếp)'
+      : cleanImg && !cleanText
+        ? '📷 Hình ảnh (chuyển tiếp)'
+        : cleanText;
+    const msgType = cleanAudio ? 'audio' : cleanImg ? 'image' : 'text';
+    const msgId = `m_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
+
+    try {
+      const batch = writeBatch(db);
+      const convRef = doc(db, 'conversations', convId);
+      if (!convExisting) {
+        const sortedIds = [currentUser.uid, target.uid].sort();
+        const isCurrentA = sortedIds[0] === currentUser.uid;
+        const pA = isCurrentA ? currentUser : target;
+        const pB = isCurrentA ? target : currentUser;
+        batch.set(convRef, {
+          participants: sortedIds,
+          participantAId: pA.uid,
+          participantBId: pB.uid,
+          participantAName: pA.displayName.slice(0, 80),
+          participantBName: pB.displayName.slice(0, 80),
+          participantAAvatar: pA.avatarUrl.slice(0, 500),
+          participantBAvatar: pB.avatarUrl.slice(0, 500),
+          lastMessage: summary.slice(0, 500),
+          lastSenderId: currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(convRef, {
+          lastMessage: summary.slice(0, 500),
+          lastSenderId: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(doc(db, 'conversations', convId, 'messages', msgId), {
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName.slice(0, 80),
+        text: cleanText,
+        ...(cleanImg ? { imageUrl: cleanImg } : {}),
+        ...(cleanAudio ? { audioUrl: cleanAudio } : {}),
+        msgType,
+        isForwarded: true,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      setForwardSource(null);
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `conversations/${convId}/messages/${msgId}`
+      );
+    } finally {
+      setForwardingId(null);
+    }
+  };
+
+  const handleForwardToGroup = async (group: GroupChat) => {
+    if (!forwardSource || forwardingId) return;
+    setForwardingId(`g_${group.id}`);
+
+    const cleanText = (forwardSource.text || '').trim().slice(0, 1000);
+    const cleanImg = (forwardSource.imageUrl || '').trim().slice(0, 500);
+    const cleanAudio = (forwardSource.audioUrl || '').trim().slice(0, 500);
+    const summary = cleanAudio
+      ? '🎤 Tin nhắn thoại (chuyển tiếp)'
+      : cleanImg && !cleanText
+        ? '📷 Hình ảnh (chuyển tiếp)'
+        : cleanText;
+    const msgType = cleanAudio ? 'audio' : cleanImg ? 'image' : 'text';
+    const msgId = `gm_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'groupChats', group.id), {
+        lastMessage: summary.slice(0, 500),
+        lastSenderId: currentUser.uid,
+        lastSenderName: currentUser.displayName.slice(0, 80),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'groupChats', group.id, 'messages', msgId), {
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName.slice(0, 80),
+        senderAvatar: currentUser.avatarUrl.slice(0, 500),
+        text: cleanText,
+        ...(cleanImg ? { imageUrl: cleanImg } : {}),
+        ...(cleanAudio ? { audioUrl: cleanAudio } : {}),
+        msgType,
+        isForwarded: true,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setForwardSource(null);
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `groupChats/${group.id}/messages/${msgId}`
+      );
+    } finally {
+      setForwardingId(null);
     }
   };
 
@@ -990,6 +1255,36 @@ export function MessagesView({
     }
   };
 
+  const handleRenameGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeGroup || groupActionBusy) return;
+    const cleanName = groupNameDraft.trim().slice(0, 80);
+    if (!cleanName || cleanName === activeGroup.name) {
+      setEditingGroupName(false);
+      return;
+    }
+
+    setGroupActionBusy(true);
+    try {
+      await updateDoc(doc(db, 'groupChats', activeGroup.id), {
+        name: cleanName,
+        lastMessage: `${currentUser.displayName} đã đổi tên nhóm thành "${cleanName}"`.slice(0, 500),
+        lastSenderId: currentUser.uid,
+        lastSenderName: currentUser.displayName.slice(0, 80),
+        updatedAt: serverTimestamp(),
+      });
+      setEditingGroupName(false);
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `groupChats/${activeGroup.id}`
+      );
+    } finally {
+      setGroupActionBusy(false);
+    }
+  };
+
   const handleLeaveGroup = async () => {
     if (!activeGroup || groupActionBusy) return;
     setGroupActionBusy(true);
@@ -1091,6 +1386,25 @@ export function MessagesView({
           (m.replyToText || '').toLowerCase().includes(normalizedSearch))
     );
   }, [groupMessages, normalizedSearch]);
+
+  const isBlockedPeer = Boolean(
+    activeTarget && !activeGroup && blockedIds?.has(activeTarget.uid)
+  );
+
+  const sharedMediaItems = useMemo(() => {
+    const source: Array<DirectMessage | GroupMessage> = activeGroup
+      ? groupMessages
+      : messages;
+    return source
+      .filter((m) => !m.isRecalled && (Boolean(m.imageUrl) || Boolean(m.audioUrl)))
+      .filter((m) => {
+        if (sharedMediaFilter === 'image') return Boolean(m.imageUrl);
+        if (sharedMediaFilter === 'audio') return Boolean(m.audioUrl);
+        return true;
+      })
+      .slice()
+      .reverse();
+  }, [activeGroup, groupMessages, messages, sharedMediaFilter]);
 
   const renderHighlightedText = (raw: string) => {
     if (!normalizedSearch) return raw;
@@ -1474,6 +1788,18 @@ export function MessagesView({
                 <button
                   type="button"
                   onClick={() => {
+                    setSharedMediaFilter('all');
+                    setSharedMediaOpen(true);
+                  }}
+                  aria-label="Kho ảnh và thoại"
+                  title="Kho ảnh & thoại"
+                  className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                >
+                  <FolderOpen className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setChatSearchOpen((v) => !v);
                     if (chatSearchOpen) setChatSearchQuery('');
                   }}
@@ -1497,6 +1823,35 @@ export function MessagesView({
                 </button>
               </div>
             </div>
+
+            {activeGroup.pinnedMessageId && (
+              <div className="px-4 py-2 bg-sky-50/80 dark:bg-sky-950/35 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => scrollToMessage(activeGroup.pinnedMessageId!)}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  <Pin className="w-3.5 h-3.5 text-[#0066D6] dark:text-sky-400 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 text-xs">
+                    <span className="font-semibold text-[#0066D6] dark:text-sky-400">
+                      Tin nhắn đã ghim · {activeGroup.pinnedSenderName}:{' '}
+                    </span>
+                    <span className="text-slate-700 dark:text-slate-200 truncate">
+                      {activeGroup.pinnedText}
+                    </span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUnpinActiveThread}
+                  aria-label="Bỏ ghim tin nhắn"
+                  title="Bỏ ghim"
+                  className="w-7 h-7 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
             {chatSearchOpen && (
               <div className="px-4 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-2">
@@ -1540,13 +1895,16 @@ export function MessagesView({
                 visibleGroupMessages.map((msg) => {
                   const isMine = msg.senderId === currentUser.uid;
                   const pickerOpen = openReactionMsgId === msg.id;
+                  const isPinned = activeGroup.pinnedMessageId === msg.id;
+                  const isHighlighted = highlightedMsgId === msg.id;
 
                   return (
                     <div
                       key={msg.id}
-                      className={`flex gap-2.5 ${
+                      id={`msg-${msg.id}`}
+                      className={`flex gap-2.5 rounded-2xl transition-colors ${
                         isMine ? 'justify-end' : 'justify-start'
-                      }`}
+                      } ${isHighlighted ? 'bg-sky-500/10 p-1 -m-1' : ''}`}
                     >
                       {!isMine && (
                         <Avatar
@@ -1576,6 +1934,32 @@ export function MessagesView({
                                 className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer"
                               >
                                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handlePinGroupMessage(msg)}
+                                aria-label={isPinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn'}
+                                title={isPinned ? 'Bỏ ghim' : 'Ghim tin nhắn'}
+                                className={`w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer ${
+                                  isPinned ? 'text-[#0066D6] dark:text-sky-400' : 'text-slate-400 hover:text-[#0066D6]'
+                                }`}
+                              >
+                                <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setForwardSource({
+                                    text: msg.text,
+                                    imageUrl: msg.imageUrl,
+                                    audioUrl: msg.audioUrl,
+                                  })
+                                }
+                                aria-label="Chuyển tiếp tin nhắn"
+                                title="Chuyển tiếp"
+                                className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                              >
+                                <Forward className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
                               <button
                                 type="button"
@@ -1611,12 +1995,24 @@ export function MessagesView({
                                   : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
                               }`}
                             >
+                              {msg.isForwarded && (
+                                <div
+                                  className={`flex items-center gap-1 text-[11px] font-medium ${
+                                    isMine
+                                      ? 'text-white/80'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  <Forward className="w-3 h-3" aria-hidden="true" />
+                                  <span>Đã chuyển tiếp</span>
+                                </div>
+                              )}
                               {msg.replyToId && (
                                 <div
-                                  className={`rounded-xl px-2.5 py-1.5 text-xs border-l-2 ${
+                                  className={`rounded-xl px-2.5 py-1.5 text-xs border ${
                                     isMine
-                                      ? 'bg-white/15 border-white/70 text-white/95'
-                                      : 'bg-slate-100 dark:bg-slate-700/70 border-[#0066D6] text-slate-700 dark:text-slate-200'
+                                      ? 'bg-white/15 border-white/25 text-white/95'
+                                      : 'bg-slate-100 dark:bg-slate-700/70 border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200'
                                   }`}
                                 >
                                   <div className="font-semibold truncate">
@@ -1667,6 +2063,32 @@ export function MessagesView({
                                 className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
                               >
                                 <CornerUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setForwardSource({
+                                    text: msg.text,
+                                    imageUrl: msg.imageUrl,
+                                    audioUrl: msg.audioUrl,
+                                  })
+                                }
+                                aria-label="Chuyển tiếp tin nhắn"
+                                title="Chuyển tiếp"
+                                className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                              >
+                                <Forward className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handlePinGroupMessage(msg)}
+                                aria-label={isPinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn'}
+                                title={isPinned ? 'Bỏ ghim' : 'Ghim tin nhắn'}
+                                className={`w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer ${
+                                  isPinned ? 'text-[#0066D6] dark:text-sky-400' : 'text-slate-400 hover:text-[#0066D6]'
+                                }`}
+                              >
+                                <Pin className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
                             </div>
                           )}
@@ -1748,6 +2170,18 @@ export function MessagesView({
                 <button
                   type="button"
                   onClick={() => {
+                    setSharedMediaFilter('all');
+                    setSharedMediaOpen(true);
+                  }}
+                  aria-label="Kho ảnh và thoại"
+                  title="Kho ảnh & thoại"
+                  className="min-h-[42px] min-w-[42px] rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                >
+                  <FolderOpen className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setChatSearchOpen((v) => !v);
                     if (chatSearchOpen) setChatSearchQuery('');
                   }}
@@ -1763,26 +2197,57 @@ export function MessagesView({
                 </button>
                 <button
                   type="button"
+                  disabled={isBlockedPeer}
                   onClick={() => onStartCall(activeTarget!, 'audio')}
                   aria-label="Gọi thoại"
                   title="Gọi thoại"
-                  className="min-h-[42px] min-w-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                  className="min-h-[42px] min-w-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Phone className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
                   <span className="hidden sm:inline">Gọi thoại</span>
                 </button>
                 <button
                   type="button"
+                  disabled={isBlockedPeer}
                   onClick={() => onStartCall(activeTarget!, 'video')}
                   aria-label="Gọi video"
                   title="Gọi video"
-                  className="min-h-[42px] min-w-[42px] px-3 rounded-xl bg-[#0066D6] hover:bg-[#0055B8] text-white inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
+                  className="min-h-[42px] min-w-[42px] px-3 rounded-xl bg-[#0066D6] hover:bg-[#0055B8] text-white inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Video className="w-4 h-4" aria-hidden="true" />
                   <span className="hidden sm:inline">Video</span>
                 </button>
               </div>
             </div>
+
+            {existingConv?.pinnedMessageId && (
+              <div className="px-4 py-2 bg-sky-50/80 dark:bg-sky-950/35 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => scrollToMessage(existingConv.pinnedMessageId!)}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  <Pin className="w-3.5 h-3.5 text-[#0066D6] dark:text-sky-400 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0 text-xs">
+                    <span className="font-semibold text-[#0066D6] dark:text-sky-400">
+                      Tin nhắn đã ghim · {existingConv.pinnedSenderName}:{' '}
+                    </span>
+                    <span className="text-slate-700 dark:text-slate-200 truncate">
+                      {existingConv.pinnedText}
+                    </span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUnpinActiveThread}
+                  aria-label="Bỏ ghim tin nhắn"
+                  title="Bỏ ghim"
+                  className="w-7 h-7 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
 
             {chatSearchOpen && (
               <div className="px-4 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex items-center gap-2">
@@ -1828,6 +2293,8 @@ export function MessagesView({
                   const msgMs = msg.createdAt?.toMillis?.() ?? 0;
                   const isLastMine = isMine && msg.id === lastMyMessageId;
                   const pickerOpen = openReactionMsgId === msg.id;
+                  const isPinned = existingConv?.pinnedMessageId === msg.id;
+                  const isHighlighted = highlightedMsgId === msg.id;
 
                   // Render Call Log System Card
                   if (
@@ -1877,9 +2344,10 @@ export function MessagesView({
                   return (
                     <div
                       key={msg.id}
-                      className={`flex flex-col ${
+                      id={`msg-${msg.id}`}
+                      className={`flex flex-col rounded-2xl transition-colors ${
                         isMine ? 'items-end' : 'items-start'
-                      }`}
+                      } ${isHighlighted ? 'bg-sky-500/10 p-1 -m-1' : ''}`}
                     >
                       <div className="relative group flex items-center gap-1 max-w-[82%]">
                         {isMine && !msg.isRecalled && (
@@ -1892,6 +2360,32 @@ export function MessagesView({
                               className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer"
                             >
                               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePinDirectMessage(msg)}
+                              aria-label={isPinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn'}
+                              title={isPinned ? 'Bỏ ghim' : 'Ghim tin nhắn'}
+                              className={`w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer ${
+                                isPinned ? 'text-[#0066D6] dark:text-sky-400' : 'text-slate-400 hover:text-[#0066D6]'
+                              }`}
+                            >
+                              <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForwardSource({
+                                  text: msg.text,
+                                  imageUrl: msg.imageUrl,
+                                  audioUrl: msg.audioUrl,
+                                })
+                              }
+                              aria-label="Chuyển tiếp tin nhắn"
+                              title="Chuyển tiếp"
+                              className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                            >
+                              <Forward className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
@@ -1927,12 +2421,24 @@ export function MessagesView({
                                 : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
                             }`}
                           >
+                            {msg.isForwarded && (
+                              <div
+                                className={`flex items-center gap-1 text-[11px] font-medium ${
+                                  isMine
+                                    ? 'text-white/80'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <Forward className="w-3 h-3" aria-hidden="true" />
+                                <span>Đã chuyển tiếp</span>
+                              </div>
+                            )}
                             {msg.replyToId && (
                               <div
-                                className={`rounded-xl px-2.5 py-1.5 text-xs border-l-2 ${
+                                className={`rounded-xl px-2.5 py-1.5 text-xs border ${
                                   isMine
-                                    ? 'bg-white/15 border-white/70 text-white/95'
-                                    : 'bg-slate-100 dark:bg-slate-700/70 border-[#0066D6] text-slate-700 dark:text-slate-200'
+                                    ? 'bg-white/15 border-white/25 text-white/95'
+                                    : 'bg-slate-100 dark:bg-slate-700/70 border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200'
                                 }`}
                               >
                                 <div className="font-semibold truncate">
@@ -1983,6 +2489,32 @@ export function MessagesView({
                               className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
                             >
                               <CornerUpLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForwardSource({
+                                  text: msg.text,
+                                  imageUrl: msg.imageUrl,
+                                  audioUrl: msg.audioUrl,
+                                })
+                              }
+                              aria-label="Chuyển tiếp tin nhắn"
+                              title="Chuyển tiếp"
+                              className="w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center cursor-pointer"
+                            >
+                              <Forward className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePinDirectMessage(msg)}
+                              aria-label={isPinned ? 'Bỏ ghim tin nhắn' : 'Ghim tin nhắn'}
+                              title={isPinned ? 'Bỏ ghim' : 'Ghim tin nhắn'}
+                              className={`w-7 h-7 rounded-full hover:bg-slate-200/70 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer ${
+                                isPinned ? 'text-[#0066D6] dark:text-sky-400' : 'text-slate-400 hover:text-[#0066D6]'
+                              }`}
+                            >
+                              <Pin className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           </div>
                         )}
@@ -2076,9 +2608,18 @@ export function MessagesView({
         {/* Shared Composer Footer for active Direct or Group Chat */}
         {(activeTarget || activeGroup) && (
           <div className="bg-white dark:bg-slate-900 border-t border-slate-200/80 dark:border-slate-800">
+            {isBlockedPeer ? (
+              <div className="px-4 py-3.5 flex items-center justify-center gap-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60">
+                <Ban className="w-4 h-4 text-rose-500 shrink-0" aria-hidden="true" />
+                <span>
+                  Bạn đã chặn người dùng này. Hãy bỏ chặn trong Trang cá nhân &rarr; Quyền riêng tư để nhắn tin lại.
+                </span>
+              </div>
+            ) : (
+              <>
             {replyTarget && (
               <div className="px-3.5 pt-2.5 flex items-center justify-between gap-2">
-                <div className="flex-1 min-w-0 rounded-xl bg-slate-100 dark:bg-slate-800 border-l-2 border-[#0066D6] px-3 py-1.5 text-xs">
+                <div className="flex-1 min-w-0 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs">
                   <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
                     Đang trả lời {replyTarget.senderName}
                   </div>
@@ -2221,6 +2762,8 @@ export function MessagesView({
                 </button>
               </form>
             )}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -2346,15 +2889,62 @@ export function MessagesView({
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 space-y-4 border border-slate-200 dark:border-slate-700 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
-                {activeGroup.name} · {activeGroup.memberIds.length} thành viên
-              </h3>
+            <div className="flex items-center justify-between gap-2">
+              {editingGroupName ? (
+                <form
+                  onSubmit={handleRenameGroup}
+                  className="flex-1 flex items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={groupNameDraft}
+                    onChange={(e) => setGroupNameDraft(e.target.value.slice(0, 80))}
+                    maxLength={80}
+                    autoFocus
+                    className="flex-1 min-h-[38px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 text-sm font-semibold text-slate-900 dark:text-slate-100 focus:border-[#0066D6] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!groupNameDraft.trim() || groupActionBusy}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#0066D6] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    Lưu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingGroupName(false)}
+                    className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100 truncate">
+                    {activeGroup.name} · {activeGroup.memberIds.length} thành viên
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGroupNameDraft(activeGroup.name);
+                      setEditingGroupName(true);
+                    }}
+                    aria-label="Đổi tên nhóm"
+                    title="Đổi tên nhóm"
+                    className="w-8 h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-[#0066D6] flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
-                onClick={() => setGroupInfoOpen(false)}
+                onClick={() => {
+                  setEditingGroupName(false);
+                  setGroupInfoOpen(false);
+                }}
                 aria-label="Đóng"
-                className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -2425,11 +3015,224 @@ export function MessagesView({
               </button>
               <button
                 type="button"
-                onClick={() => setGroupInfoOpen(false)}
+                onClick={() => {
+                  setEditingGroupName(false);
+                  setGroupInfoOpen(false);
+                }}
                 className="min-h-[40px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
               >
                 Đóng
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Forward Message Modal */}
+      {forwardSource && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chuyển tiếp tin nhắn"
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 space-y-4 border border-slate-200 dark:border-slate-700 shadow-xl max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between shrink-0">
+              <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Forward className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
+                <span>Chuyển tiếp tin nhắn</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setForwardSource(null)}
+                aria-label="Đóng"
+                className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 truncate shrink-0">
+              {getMessagePreviewText(forwardSource)}
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {groupChats.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 px-1">
+                    Nhóm trò chuyện
+                  </div>
+                  {groupChats.map((g) => (
+                    <div
+                      key={g.id}
+                      className="flex items-center justify-between gap-2.5 p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-[#0066D6]/12 dark:bg-sky-500/20 text-[#0066D6] dark:text-sky-400 flex items-center justify-center shrink-0">
+                          <Users className="w-4 h-4" aria-hidden="true" />
+                        </div>
+                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {g.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(forwardingId)}
+                        onClick={() => handleForwardToGroup(g)}
+                        className="min-h-[36px] px-3 rounded-xl bg-[#0066D6] hover:bg-[#0055B8] text-white text-xs font-semibold disabled:opacity-45 cursor-pointer shrink-0"
+                      >
+                        {forwardingId === `g_${g.id}` ? 'Đang gửi...' : 'Gửi'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {otherPeople.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 px-1">
+                    Thành viên
+                  </div>
+                  {otherPeople.map((person) => (
+                    <div
+                      key={person.uid}
+                      className="flex items-center justify-between gap-2.5 p-2 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar
+                          src={person.avatarUrl}
+                          name={person.displayName}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {person.displayName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            @{person.handle}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(forwardingId)}
+                        onClick={() => handleForwardToPerson(person)}
+                        className="min-h-[36px] px-3 rounded-xl bg-[#0066D6] hover:bg-[#0055B8] text-white text-xs font-semibold disabled:opacity-45 cursor-pointer shrink-0"
+                      >
+                        {forwardingId === `u_${person.uid}` ? 'Đang gửi...' : 'Gửi'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {groupChats.length === 0 && otherPeople.length === 0 && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-6">
+                  Chưa có người nhận nào khác để chuyển tiếp.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Shared Media & Voice Gallery Modal */}
+      {sharedMediaOpen && (activeTarget || activeGroup) && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Kho ảnh và tin nhắn thoại"
+          onClick={() => setSharedMediaOpen(false)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full max-h-[82vh] flex flex-col border border-slate-200 dark:border-slate-700 shadow-xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <FolderOpen className="w-4 h-4 text-[#0066D6] dark:text-sky-400 shrink-0" aria-hidden="true" />
+                <h3 className="font-display font-bold text-base text-slate-900 dark:text-slate-100 truncate">
+                  Kho ảnh &amp; thoại
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSharedMediaOpen(false)}
+                aria-label="Đóng kho ảnh và thoại"
+                className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="px-5 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1.5 shrink-0">
+              {(
+                [
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'image', label: 'Hình ảnh' },
+                  { id: 'audio', label: 'Tin nhắn thoại' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSharedMediaFilter(tab.id)}
+                  className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold cursor-pointer ${
+                    sharedMediaFilter === tab.id
+                      ? 'bg-[#0066D6] text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1 space-y-3">
+              {sharedMediaItems.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Chưa có hình ảnh hoặc tin nhắn thoại nào được chia sẻ trong đoạn chat này.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {sharedMediaItems.map((item) => {
+                    if (item.imageUrl) {
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setLightboxSrc(item.imageUrl!)}
+                          className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                        >
+                          <ResolvedImage
+                            src={item.imageUrl}
+                            alt={`Ảnh từ ${item.senderName}`}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                          />
+                          <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 py-1 text-[10px] text-white truncate text-left">
+                            {item.senderName}
+                          </span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <div
+                        key={item.id}
+                        className="col-span-2 sm:col-span-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200">
+                            {item.senderName}
+                          </span>
+                          <span>{formatTimeAgo(item.createdAt)}</span>
+                        </div>
+                        <ResolvedAudio src={item.audioUrl!} isMine={false} />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -2442,7 +3245,7 @@ export function MessagesView({
           aria-modal="true"
           aria-label="Xem ảnh kích thước đầy đủ"
           onClick={() => setLightboxSrc(null)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <button
             type="button"

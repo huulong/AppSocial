@@ -28,7 +28,7 @@ import {
   StoryTheme,
   StoryView,
 } from '../types/social';
-import { uploadImageToMedia } from '../utils/mediaUpload';
+import { deleteMediaByRefs, uploadImageToMedia } from '../utils/mediaUpload';
 import { Avatar } from './Avatar';
 import { ResolvedImage } from './ResolvedImage';
 
@@ -210,12 +210,13 @@ export function StoriesStrip({
     }
   };
 
-  const handleDeleteStory = async (storyId: string) => {
+  const handleDeleteStory = async (story: Story) => {
     try {
-      await deleteDoc(doc(db, 'stories', storyId));
+      await deleteDoc(doc(db, 'stories', story.id));
+      await deleteMediaByRefs([story.imageUrl]);
       setActiveStory(null);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `stories/${storyId}`);
+      handleFirestoreError(error, OperationType.DELETE, `stories/${story.id}`);
     }
   };
 
@@ -514,7 +515,7 @@ export function StoriesStrip({
                 {(activeStory.authorId === currentUser.uid || isOperator) && (
                   <button
                     type="button"
-                    onClick={() => handleDeleteStory(activeStory.id)}
+                    onClick={() => handleDeleteStory(activeStory)}
                     aria-label="Xóa tin"
                     className="min-h-[40px] min-w-[40px] rounded-full bg-black/35 hover:bg-black/55 flex items-center justify-center cursor-pointer"
                   >

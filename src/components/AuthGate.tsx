@@ -3,12 +3,14 @@ import { signInWithPopup } from 'firebase/auth';
 import { AlertCircle, Globe, Heart, MessageSquare, ShieldCheck, Users } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { APP_OPERATOR, DEFAULT_COVER_IMAGE } from '../types/social';
+import { LegalModal, LegalTab } from './LegalModal';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export function AuthGate() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [heroError, setHeroError] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   const handleGoogleSignIn = async () => {
     setLoading(true);
@@ -132,10 +134,41 @@ export function AuthGate() {
                   {APP_OPERATOR.name}
                 </strong>
               </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-6.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setLegalTab('terms')}
+                  className="hover:text-[#0066D6] dark:hover:text-sky-400 underline underline-offset-2 cursor-pointer"
+                >
+                  Điều khoản sử dụng
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setLegalTab('privacy')}
+                  className="hover:text-[#0066D6] dark:hover:text-sky-400 underline underline-offset-2 cursor-pointer"
+                >
+                  Chính sách bảo mật
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setLegalTab('cookies')}
+                  className="hover:text-[#0066D6] dark:hover:text-sky-400 underline underline-offset-2 cursor-pointer"
+                >
+                  Cookie &amp; Lưu trữ
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      <LegalModal
+        openTab={legalTab}
+        onChangeTab={setLegalTab}
+        onClose={() => setLegalTab(null)}
+      />
     </div>
   );
 }

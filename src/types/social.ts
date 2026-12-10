@@ -104,6 +104,8 @@ export interface SharedPostSnapshot {
   topic: PostTopic;
 }
 
+export type PostVisibility = 'public' | 'followers' | 'private';
+
 export interface Post {
   id: string;
   authorId: string;
@@ -118,9 +120,18 @@ export interface Post {
   videoUrl?: string;
   sharedPostId?: string;
   sharedPost?: SharedPostSnapshot;
-  visibility: 'public' | 'followers';
+  pollQuestion?: string;
+  pollOptions?: string[];
+  visibility: PostVisibility;
   likesCount: number;
   commentsCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PostPollVote {
+  voterId: string;
+  optionIndex: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -143,6 +154,7 @@ export interface PostComment {
   replyToName?: string;
   mentions?: string[];
   createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export interface Story {
@@ -224,6 +236,10 @@ export interface Conversation {
   participantBDeliveredAt?: Timestamp;
   participantASeenAt?: Timestamp;
   participantBSeenAt?: Timestamp;
+  pinnedMessageId?: string;
+  pinnedText?: string;
+  pinnedSenderName?: string;
+  pinnedBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -249,6 +265,7 @@ export interface DirectMessage {
   replyToSenderName?: string;
   replyToText?: string;
   isRecalled?: boolean;
+  isForwarded?: boolean;
   reactions?: Record<string, ReactionType>;
   createdAt?: Timestamp;
 }
@@ -264,6 +281,10 @@ export interface GroupChat {
   lastSenderId: string;
   lastSenderName: string;
   seenBy?: Record<string, Timestamp>;
+  pinnedMessageId?: string;
+  pinnedText?: string;
+  pinnedSenderName?: string;
+  pinnedBy?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -281,6 +302,7 @@ export interface GroupMessage {
   replyToSenderName?: string;
   replyToText?: string;
   isRecalled?: boolean;
+  isForwarded?: boolean;
   reactions?: Record<string, ReactionType>;
   createdAt?: Timestamp;
 }
@@ -293,6 +315,24 @@ export interface AdminRecord {
   createdAt?: Timestamp;
 }
 
+export interface BlockedUser {
+  targetId: string;
+  targetName: string;
+  targetAvatar: string;
+  createdAt?: Timestamp;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actorId: string;
+  actorName: string;
+  action: string;
+  targetType: 'post' | 'story' | 'user' | 'report' | 'admin';
+  targetId: string;
+  summary: string;
+  createdAt?: Timestamp;
+}
+
 export interface ContentReport {
   id: string;
   postId: string;
@@ -302,6 +342,8 @@ export interface ContentReport {
   reporterId: string;
   reporterName: string;
   reason: string;
+  targetType?: 'post' | 'user' | 'comment' | 'story';
+  targetId?: string;
   status: 'pending' | 'resolved' | 'dismissed';
   createdAt?: Timestamp;
   updatedAt?: Timestamp;

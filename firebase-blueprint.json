@@ -132,7 +132,9 @@
         "videoUrl": { "type": "string", "maxLength": 500 },
         "sharedPostId": { "type": "string", "maxLength": 128 },
         "sharedPost": { "type": "object" },
-        "visibility": { "type": "string", "enum": ["public", "followers"] },
+        "pollQuestion": { "type": "string", "maxLength": 160 },
+        "pollOptions": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["public", "followers", "private"] },
         "likesCount": { "type": "integer" },
         "commentsCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -153,6 +155,18 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PostPollVote": {
+      "title": "PostPollVote",
+      "description": "Single vote cast by a user on a post poll.",
+      "type": "object",
+      "properties": {
+        "voterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "optionIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["voterId", "optionIndex", "createdAt", "updatedAt"]
     },
     "PostReaction": {
       "title": "PostReaction",
@@ -179,7 +193,8 @@
         "replyToUserId": { "type": "string", "maxLength": 128 },
         "replyToName": { "type": "string", "maxLength": 80 },
         "mentions": { "type": "array" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "authorAvatar", "text", "parentCommentId", "replyToUserId", "replyToName", "mentions", "createdAt"]
     },
@@ -229,6 +244,10 @@
         "participantBDeliveredAt": { "type": "string", "format": "date-time" },
         "participantASeenAt": { "type": "string", "format": "date-time" },
         "participantBSeenAt": { "type": "string", "format": "date-time" },
+        "pinnedMessageId": { "type": "string", "maxLength": 128 },
+        "pinnedText": { "type": "string", "maxLength": 240 },
+        "pinnedSenderName": { "type": "string", "maxLength": 80 },
+        "pinnedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -248,7 +267,7 @@
     },
     "DirectMessage": {
       "title": "DirectMessage",
-      "description": "Message, image, voice audio, reply quote, or call log inside a direct conversation.",
+      "description": "Message, image, voice audio, reply quote, forward, or call log inside a direct conversation.",
       "type": "object",
       "properties": {
         "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -265,6 +284,7 @@
         "replyToSenderName": { "type": "string", "maxLength": 80 },
         "replyToText": { "type": "string", "maxLength": 240 },
         "isRecalled": { "type": "boolean" },
+        "isForwarded": { "type": "boolean" },
         "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -284,6 +304,10 @@
         "lastSenderId": { "type": "string", "maxLength": 128 },
         "lastSenderName": { "type": "string", "maxLength": 80 },
         "seenBy": { "type": "object" },
+        "pinnedMessageId": { "type": "string", "maxLength": 128 },
+        "pinnedText": { "type": "string", "maxLength": 240 },
+        "pinnedSenderName": { "type": "string", "maxLength": 80 },
+        "pinnedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -302,7 +326,7 @@
     },
     "GroupMessage": {
       "title": "GroupMessage",
-      "description": "Message inside a group chat supporting images, voice notes, replies, and recall.",
+      "description": "Message inside a group chat supporting images, voice notes, replies, forwards, and recall.",
       "type": "object",
       "properties": {
         "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -316,6 +340,7 @@
         "replyToSenderName": { "type": "string", "maxLength": 80 },
         "replyToText": { "type": "string", "maxLength": 240 },
         "isRecalled": { "type": "boolean" },
+        "isForwarded": { "type": "boolean" },
         "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -346,6 +371,8 @@
         "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "reporterName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "reason": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetType": { "type": "string", "enum": ["post", "user", "comment", "story"] },
+        "targetId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["pending", "resolved", "dismissed"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -362,6 +389,33 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "User blocked by the owner account.",
+      "type": "object",
+      "properties": {
+        "targetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetAvatar": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetId", "targetName", "targetAvatar", "createdAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable moderation audit trail entry.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targetType": { "type": "string", "enum": ["post", "story", "user", "report", "admin"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorName", "action", "targetType", "targetId", "summary", "createdAt"]
     },
     "CallSession": {
       "title": "CallSession",
@@ -494,6 +548,10 @@
       "schema": { "$ref": "#/entities/PostComment" },
       "description": "Comments on a post"
     },
+    "/posts/{postId}/pollVotes/{voterId}": {
+      "schema": { "$ref": "#/entities/PostPollVote" },
+      "description": "Votes cast by users on a post poll"
+    },
     "/stories/{storyId}": {
       "schema": { "$ref": "#/entities/Story" },
       "description": "Ephemeral 24h user stories"
@@ -522,9 +580,17 @@
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "App operator and moderator records"
     },
+    "/users/{userId}/blocked/{targetId}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "Users blocked by userId"
+    },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/ContentReport" },
-      "description": "Content moderation reports reviewed by the app operator"
+      "description": "Content and user moderation reports reviewed by the app operator"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Moderation audit logs created by operators and moderators"
     },
     "/calls/{callId}": {
       "schema": { "$ref": "#/entities/CallSession" },

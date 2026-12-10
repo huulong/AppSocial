@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
 export type MediaKind = 'avatar' | 'cover' | 'story' | 'post' | 'chat' | 'audio';
@@ -8,6 +8,49 @@ const mediaCache = new Map<string, string>();
 const inflightFetches = new Map<string, Promise<string>>();
 
 const MAX_DATA_URL_CHARS = 240000;
+export const MAX_RAW_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+
+async function tryUploadToCloudinary(
+  dataUrl: string,
+  kind: MediaKind
+): Promise<string | null> {
+  const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
+  const uploadPreset = (
+    import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || ''
+  ).trim();
+  if (!cloudName || !uploadPreset) return null;
+
+  try {
+    const resBlob = await fetch(dataUrl);
+    const blob = await resBlob.blob();
+    const formData = new FormData();
+    formData.append('file', blob, `${kind}_${Date.now()}.jpg`);
+    formData.append('upload_preset', uploadPreset);
+    formData.append('folder', `socialapp/${kind}`);
+
+    const uploadRes = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`,
+      {
+        method: 'POST',
+        body: formData,
+      }
+    );
+    if (!uploadRes.ok) return null;
+    const json = (await uploadRes.json()) as { secure_url?: string };
+    return typeof json.secure_url === 'string' && json.secure_url
+      ? json.secure_url
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 function loadImageElement(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -29,8 +72,15 @@ export async function compressImageFile(
   file: File,
   kind: MediaKind
 ): Promise<string> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Vui lòng chọn tệp hình ảnh (JPG, PNG, WebP).');
+  const normalizedMime = file.type.toLowerCase();
+  if (
+    !normalizedMime.startsWith('image/') ||
+    (normalizedMime && !ALLOWED_IMAGE_MIMES.has(normalizedMime))
+  ) {
+    throw new Error('Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG, WebP, GIF).');
+  }
+  if (file.size > MAX_RAW_IMAGE_BYTES) {
+    throw new Error('Dung lượng ảnh gốc tối đa là 10 MB.');
   }
 
   const img = await loadImageElement(file);
@@ -132,6 +182,11 @@ export async function uploadImageToMedia(
   kind: MediaKind
 ): Promise<string> {
   const dataUrl = await compressImageFile(file, kind);
+  const cdnUrl = await tryUploadToCloudinary(dataUrl, kind);
+  if (cdnUrl) {
+    return cdnUrl;
+  }
+
   const mediaId = `m_${Date.now()}_${ownerId.slice(0, 6)}_${Math.random()
     .toString(36)
     .slice(2, 6)}`;
@@ -175,6 +230,26 @@ export async function uploadAudioToMedia(
     handleFirestoreError(error, OperationType.CREATE, `media/${mediaId}`);
     throw error;
   }
+}
+
+export async function deleteMediaByRefs(
+  refs: Array<string | undefined | null>
+): Promise<void> {
+  const uniqueIds = Array.from(
+    new Set(
+      refs
+        .filter((r): r is string => typeof r === 'string' && r.startsWith('media://'))
+        .map((r) => {
+          mediaCache.delete(r);
+          return r.slice('media://'.length).trim();
+        })
+        .filter((id) => /^[a-zA-Z0-9_\-]+$/.test(id))
+    )
+  );
+  if (uniqueIds.length === 0) return;
+  await Promise.allSettled(
+    uniqueIds.map((id) => deleteDoc(doc(db, 'media', id)).catch(() => undefined))
+  );
 }
 
 export function resolveMediaUrlAsync(src: string): Promise<string> {

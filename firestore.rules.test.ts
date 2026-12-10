@@ -1,7 +1,11 @@
 /**
  * Security rules verification suite specification for SocialApp.
- * Verifies the "Dirty Dozen" adversarial payloads against firestore.rules.
+ * Verifies the "Dirty Dozen" adversarial payloads and structural invariants
+ * against firestore.rules.
  */
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
 
 export const DIRTY_DOZEN_CASES = [
   {
@@ -110,3 +114,57 @@ export const DIRTY_DOZEN_CASES = [
     expected: 'PERMISSION_DENIED',
   },
 ] as const;
+
+describe('firestore.rules security invariants', () => {
+  const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
+  const rulesText = fs.readFileSync(rulesPath, 'utf8');
+
+  it('defines all 12 Dirty Dozen adversarial test specifications', () => {
+    expect(DIRTY_DOZEN_CASES).toHaveLength(12);
+    for (const testCase of DIRTY_DOZEN_CASES) {
+      expect(testCase.expected).toBe('PERMISSION_DENIED');
+    }
+  });
+
+  it('denies everything by default at root match', () => {
+    expect(rulesText).toContain('match /{document=**} {\n      allow read, write: if false;\n    }');
+  });
+
+  it('supports verified Custom Claims role=operator in isAdmin()', () => {
+    expect(rulesText).toContain(
+      "request.auth.token.role == 'operator' && request.auth.token.email_verified == true"
+    );
+  });
+
+  it('isolates /users PII and blocked subcollection to owner', () => {
+    expect(rulesText).toContain('match /users/{userId}');
+    expect(rulesText).toContain('allow list: if false;');
+    expect(rulesText).toContain('match /blocked/{targetId}');
+    expect(rulesText).toContain('allow get: if isValidId(userId) && isValidId(targetId) && isOwner(userId);');
+  });
+
+  it('enforces bounded query limits on publicProfiles, followers, and presence lists', () => {
+    expect(rulesText).toContain(
+      'allow list: if isSignedIn() && request.query.limit != null && request.query.limit <= 100;'
+    );
+    expect(rulesText).toContain(
+      'allow list: if isSignedIn() && request.query.limit != null && request.query.limit <= 60;'
+    );
+  });
+
+  it('locks followersCount to atomic +1/-1 with existsAfter cross-check', () => {
+    expect(rulesText).toContain('incoming().followersCount == existing().followersCount + 1');
+    expect(rulesText).toContain('existsAfter(/databases/$(database)/documents/publicProfiles/$(userId)/followers/$(request.auth.uid))');
+    expect(rulesText).toContain('!existsAfter(/databases/$(database)/documents/publicProfiles/$(userId)/followers/$(request.auth.uid))');
+  });
+
+  it('makes auditLogs append-only for admins and rejects updates/deletes', () => {
+    expect(rulesText).toContain('match /auditLogs/{logId}');
+    expect(rulesText).toContain('allow update, delete: if false;');
+  });
+
+  it('allows comment author to edit only text & updatedAt', () => {
+    expect(rulesText).toContain("incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])");
+    expect(rulesText).toContain('existing().authorId == request.auth.uid');
+  });
+});

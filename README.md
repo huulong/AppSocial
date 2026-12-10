@@ -5,9 +5,9 @@
 [![Firebase](https://img.shields.io/badge/Firebase-Firestore%20%7C%20Auth-orange)](https://firebase.google.com/)
 
 > **Repository:** [huulong/AppSocial](https://github.com/huulong/AppSocial)  
-> **Phiên bản phân tích:** 8 tháng 12 năm 2026  
-> **Mô tả hiện tại:** Demo  
-> **Trạng thái:** Public, chưa có giấy phép, chưa phát hành
+> **Cập nhật phân tích:** 9 tháng 12 năm 2026  
+> **Mô tả hiện tại:** Mạng xã hội realtime (React + Firebase PWA)  
+> **Trạng thái & Bản quyền:** Public repository — `All Rights Reserved` ([LICENSE](./LICENSE))
 
 ## 1. Giới thiệu
 
@@ -91,43 +91,44 @@ Dữ liệu giao tiếp trực tiếp với Firestore. `src/App.tsx` giữ trạ
 - Đăng nhập bằng Google.
 - Tự động tạo private user record và public profile.
 - Cập nhật tên hiển thị, handle, bio, địa điểm, công việc, avatar và ảnh bìa.
+- Chia sẻ liên kết hồ sơ trực tiếp (`?profile=uid`) và xử lý fallback khi hồ sơ không tồn tại.
 - Giao diện sáng/tối.
 - Trạng thái đăng nhập và hồ sơ được bootstrap tự động.
 
 ### 6.2. Bảng tin và tương tác
 
-- Đăng bài viết theo chủ đề.
-- Tạo bài chứa văn bản, hình ảnh, video hoặc chia sẻ bài viết.
-- Lọc theo chủ đề, từ khóa, chế độ tất cả/đang theo dõi/đã lưu.
+- Đăng bài viết theo chủ đề với tùy chọn hiển thị **Công khai** (`public`) hoặc **Chỉ mình tôi** (`private`).
+- Tạo bài chứa văn bản, nhiều hình ảnh, video, **bình chọn trực tiếp (Polls)** với 2–4 lựa chọn và thanh phần trăm realtime (`/posts/{postId}/pollVotes`), hoặc chia sẻ bài viết.
+- Liên kết chia sẻ bài viết trực tiếp (`?post=postId`) và mở hộp thoại chi tiết bài viết.
+- Lọc theo chủ đề, từ khóa, chế độ tất cả/đang theo dõi/đã lưu (đồng bộ realtime).
 - Like hoặc reaction nhiều loại.
-- Bình luận và trả lời theo luồng.
-- Hỗ trợ mention trong bình luận.
-- Bookmark bài viết.
-- Story công khai.
+- Bình luận và trả lời theo luồng; hỗ trợ mention trong bình luận.
+- Bookmark bài viết (tự động tải bổ sung bài viết đã lưu ngoài lát cắt bảng tin hiện tại).
+- Story 24h (văn bản/hình ảnh), đếm lượt xem và danh sách người đã xem; tự động dọn tài liệu `/media` khi xóa bài, story hoặc thu hồi tin nhắn.
 
 ### 6.3. Bạn bè và mạng xã hội
 
-- Khám phá thành viên.
+- Khám phá thành viên (tải tối đa 100 hồ sơ + tìm kiếm prefix `@handle` trực tiếp trên Firestore).
 - Theo dõi/bỏ theo dõi.
 - Gửi, chấp nhận hoặc xóa lời mời kết bạn.
 - Theo dõi trạng thái online và last-active.
-- Hiển thị hồ sơ người dùng và các bài viết liên quan.
+- Hiển thị hồ sơ người dùng và truy vấn riêng toàn bộ bài viết của hồ sơ đó.
 
 ### 6.4. Tin nhắn và cuộc gọi
 
-- Tin nhắn trực tiếp theo hội thoại hai người.
-- Chat nhóm tối đa 30 thành viên theo giới hạn trong Security Rules.
+- Tin nhắn trực tiếp theo hội thoại hai người và chat nhóm (tối đa 30 thành viên theo giới hạn trong Security Rules).
+- Gửi văn bản, hình ảnh, ghi âm giọng nói (voice notes), trả lời (reply), thu hồi tin nhắn, **ghim/bỏ ghim tin nhắn** (kèm thanh nhảy nhanh tới tin nhắn đã ghim), **chuyển tiếp tin nhắn** sang hội thoại/nhóm khác, tìm kiếm trong hội thoại và **đổi tên nhóm chat**.
 - Trạng thái typing, delivered và seen.
 - Thông báo tin nhắn mới bằng âm thanh và live toast.
 - Gọi thoại/gọi video; trạng thái cuộc gọi gồm ringing, connected, ended và declined.
-- Hỗ trợ signaling WebRTC qua dữ liệu Firestore.
+- Hỗ trợ signaling WebRTC qua dữ liệu Firestore (`/calls/{callId}`, `callerCandidates`, `calleeCandidates`).
 
 ### 6.5. Thông báo và kiểm duyệt
 
 - Thông báo tương tác, mention, theo dõi, kết bạn và cuộc gọi nhỡ.
 - Báo cáo bài viết vi phạm.
 - Operator/moderator quản lý báo cáo, quản trị viên và nội dung.
-- Gỡ bài hoặc story khi có quyền.
+- Gỡ bài hoặc story khi có quyền (kèm dọn dẹp dữ liệu `/media` liên quan).
 
 ### 6.6. PWA
 
@@ -156,9 +157,10 @@ Dữ liệu giao tiếp trực tiếp với Firestore. `src/App.tsx` giữ trạ
 ### 7.2. Rủi ro và điểm cần cải thiện
 
 1. **Thử nghiệm bảo mật vẫn ở dạng đặc tả**  
-   `firestore.rules.test.ts` mô tả các case nhưng chưa thấy framework chạy emulator hoặc assertion thực tế. Cần thêm Firebase Emulator và CI để có kết quả tự động.
+   `firestore.rules.test.ts` mô tả các case nhưng chưa tích hợp Firebase Emulator và assertion tự động trong CI.
 
-2. **Thiếu luật cho collection gọi** trong phần rules được trích xuất không đầy đủ; cần rà soát riêng collection `calls` và ICE candidates khi triển khai.
+2. **Signaling cuộc gọi (`calls` & ICE candidates) phụ thuộc vào chất lượng STUN/TURN**  
+   `firestore.rules` đã bảo vệ đầy đủ collection `/calls/{callId}` và subcollections `callerCandidates`/`calleeCandidates` cho caller/callee; tuy nhiên khi gọi qua mạng di động/NAT nghiêm ngặt, WebRTC vẫn cần cấu hình máy chủ TURN bổ sung bên cạnh STUN công cộng.
 
 3. **Chứa cấu hình Firebase phía client**  
    Đây là cấu hình công khai theo thiết kế của Firebase, nhưng nên kiểm tra Firebase App Check, domain/Origin restriction và billing quotas.
@@ -166,23 +168,20 @@ Dữ liệu giao tiếp trực tiếp với Firestore. `src/App.tsx` giữ trạ
 4. **Quản trị viên hard-code một email**  
    Rule ưu tiên email chính xác cho operator. Cách này tiện demo nhưng nên hoàn toàn chuyển sang custom claims hoặc collection admin được kiểm soát.
 
-5. **Không có license**  
-   Repository công khai nhưng không nêu điều khoản tái sử dụng. Nên thêm một license hợp lệ nếu dự án có mục đích mở.
+5. **Thiếu test chức năng và test component**  
+   Chưa có Vitest, React Testing Library hoặc test end-to-end; phạm vi kiểm thử chủ yếu là type-check/lint và đặc tả security.
 
-6. **Thiếu test chức năng và test component**  
-   Không thấy Vitest, React Testing Library hoặc test end-to-end. Phạm vi test chủ yếu tập trung vào security spec.
-
-7. **Chưa có CI lint/test khi PR**  
+6. **Chưa có CI lint/test khi PR**  
    Workflow hiện tại chỉ build và deploy. Nên bổ trợ lint, type-check, unit test và security rules test cho pull request.
 
-8. **Dữ liệu và counter có thể phát sinh race condition phía client**  
+7. **Dữ liệu và counter có thể phát sinh race condition phía client**  
    Một số counter được cập nhật bằng increment/delta. Nên cân nhắc transaction hoặc Cloud Functions cho các nghiệp vụ quan trọng.
 
-9. **Media lưu trong Firestore theo data URL**  
-   Rule cho phép media asset tối đa khoảng 260 KB theo chuỗi base64. Mô hình này có thể tăng chi phí đọc và kích thước tài liệu; Firebase Storage hoặc CDN phù hợp hơn cho media quy mô.
+8. **Media lưu trong Firestore theo data URL**  
+   Đã có cơ chế tự động xóa `/media/{mediaId}` khi xóa bài, xóa story hoặc thu hồi tin nhắn, nhưng lưu media dạng chunk/data URL trong Firestore vẫn làm tăng dung lượng đọc/ghi; Firebase Storage hoặc CDN phù hợp hơn cho quy mô lớn.
 
-10. **Thiếu tài liệu vận hành**  
-    README ban đầu không tồn tại, đồng thời thiếu hướng dẫn cấu hình môi trường và quy trình test/deploy.
+9. **Quyền đọc bài viết riêng tư (`private`) trên rule**  
+   UI đã giới hạn rõ `Công khai` và `Chỉ mình tôi` kèm biểu tượng khóa, đồng thời bảo vệ dữ liệu cá nhân trong `/users`; nếu muốn khóa hoàn toàn ở tầng backend, cần bổ sung filter theo `visibility` trong Firestore query và rules.
 
 ## 8. Đánh giá chất lượng mã nguồn
 
@@ -282,8 +281,8 @@ Repository cũng có `homepage` trỏ đến bản Vercel: `https://app-social-t
 | Bảo mật Firestore | Khá tốt — cần test emulator thực tế |
 | Kiểm thử | Cần bổ sung mạnh |
 | CI/CD | Cơ bản, cần test và lint |
-| Tài liệu | Cần hoàn thiện |
-| Tính sẵn sàng production | Chưa hoàn toàn |
+| Tài liệu | Tốt — đã có README.md, LICENSE và security_spec.md |
+| Tính sẵn sàng production | Cần thêm emulator test, Storage và tách kiến trúc |
 
 ### Khuyến nghị ưu tiên
 
@@ -292,23 +291,21 @@ Repository cũng có `homepage` trỏ đến bản Vercel: `https://app-social-t
 3. Tách `App.tsx` thành hooks/services theo bài viết, chat, profile và moderation.
 4. Thêm Vitest và React Testing Library cho component trọng yếu.
 5. Mở rộng CI với lint, test và security rules test.
-6. Chuyển media lớn sang Firebase Storage/CDN.
+6. Chuyển media lớn sang Firebase Storage/CDN và cấu hình máy chủ TURN cho WebRTC.
 7. Thay hard-coded operator email bằng custom claims/admin model chuẩn hơn.
-8. Thêm license, hướng dẫn cài đặt Firebase, tài khoản demo và quy trình đóng góp.
-9. Bổ sung issue templates, changelog và release process.
-10. Rà soát dependencies và cập nhật lockfile nếu triển khai dài hạn.
+8. Chuẩn hóa `.env` runtime thay cho cấu hình cứng và đổi tên package khỏi `react-example`.
 
 ## 12. Kết luận
 
-SocialApp là một demo đáng chú ý, thể hiện khá đầy đủ quy trình xây dựng một mạng xã hội hiện đại: UI React, xác thực Firebase, realtime database, PWA, chat, gọi và kiểm duyệt. Nền tảng mã nguồn có tiềm năng để phát triển thành MVP.
+SocialApp là một ứng dụng mạng xã hội realtime khá toàn diện, thể hiện đầy đủ quy trình xây dựng sản phẩm hiện đại: UI React, xác thực Firebase, realtime database, PWA, bình chọn, chat đa phương tiện/ghim/chuyển tiếp, gọi thoại/video và kiểm duyệt. Nền tảng mã nguồn đã sẵn sàng làm nền tảng phát triển MVP.
 
-Tuy nhiên, để chuyển từ bản demo sang production, dự án cần bổ sung kiểm thử tự động, kiểm chứng bảo mật bằng Firebase Emulator, quản lý secret/configuration chuẩn, test E2E, CI đầy đủ, tối ưu architecture và media storage.
+Để tiến tới production ở quy mô lớn, dự án cần bổ sung kiểm thử tự động (Vitest + Firebase Emulator), cấu hình TURN cho WebRTC, Firebase App Check, CI đầy đủ, tối ưu cấu trúc `App.tsx` và chuyển lưu trữ media nặng sang Firebase Storage/CDN.
 
 ## Thông tin repository
 
 - **Tên:** `huulong/AppSocial`
 - **Repository ID:** `1488241028`
-- **License:** Chưa cấu hình
+- **License:** All Rights Reserved ([LICENSE](./LICENSE))
 - **Default branch:** `main`
 - **Demo:** https://app-social-theta.vercel.app
 - **GitHub Pages:** Được cấu hình trong workflow deploy

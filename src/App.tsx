@@ -4,12 +4,11 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
+import { signOut } from 'firebase/auth';
 import {
   collection,
   doc,
   getDoc,
-  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -38,12 +37,15 @@ import {
   X,
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { useAuthBootstrap } from './hooks/useAuthBootstrap';
 import { useTheme } from './hooks/useTheme';
 import { AuthGate } from './components/AuthGate';
 import { Avatar } from './components/Avatar';
 import { CallOverlay } from './components/CallOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExplorePeopleView } from './components/ExplorePeopleView';
+import { FeedSkeleton } from './components/FeedSkeleton';
+import { LegalModal, LegalTab } from './components/LegalModal';
 import { MessagesView } from './components/MessagesView';
 import { NotificationsView } from './components/NotificationsView';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -56,16 +58,16 @@ import { StoriesStrip } from './components/StoriesStrip';
 import {
   APP_OPERATOR,
   AdminRecord,
+  AuditLogEntry,
+  BlockedUser,
   CallMode,
   CallSession,
   ContentReport,
   Conversation,
   CURATED_GALLERY,
-  DEFAULT_COVER_IMAGE,
   FriendRequest,
   GroupChat,
   isPresenceOnline,
-  makeSafeHandle,
   NavTab,
   NotificationItem,
   POST_TOPICS,
@@ -118,8 +120,7 @@ function parseInitialRoute(): {
 function SocialAppContent() {
   const { isDark, toggleTheme } = useTheme();
   const initialRoute = useMemo(() => parseInitialRoute(), []);
-  const [authReady, setAuthReady] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const { authReady, firebaseUser, isOperator } = useAuthBootstrap();
   const [currentUserProfile, setCurrentUserProfile] =
     useState<PublicProfile | null>(null);
 
@@ -134,6 +135,7 @@ function SocialAppContent() {
   const [focusedPostMissing, setFocusedPostMissing] = useState(false);
   const [extraViewedProfile, setExtraViewedProfile] =
     useState<PublicProfile | null>(null);
+  const [profileMissing, setProfileMissing] = useState(false);
 
   const [chatTarget, setChatTarget] = useState<PublicProfile | null>(null);
   const [chatGroupId, setChatGroupId] = useState<string | null>(null);
@@ -145,11 +147,13 @@ function SocialAppContent() {
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
   const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
-  const [hasAdminDoc, setHasAdminDoc] = useState(false);
   const [reports, setReports] = useState<ContentReport[]>([]);
   const [admins, setAdmins] = useState<AdminRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<{
     target: PublicProfile;
     mode: CallMode;
@@ -193,103 +197,19 @@ function SocialAppContent() {
   const profilesRef = useRef(profiles);
   profilesRef.current = profiles;
 
-  const isBootstrappedOperator = Boolean(
-    firebaseUser?.email === APP_OPERATOR.email && firebaseUser?.emailVerified
+  const blockedIds = useMemo(
+    () => new Set(blockedUsers.map((b) => b.targetId)),
+    [blockedUsers]
   );
-  const isOperator = isBootstrappedOperator || hasAdminDoc;
+  const blockedIdsRef = useRef(blockedIds);
+  blockedIdsRef.current = blockedIds;
 
-  // 1. Auth Readiness & Profile Bootstrap
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (!user) {
-        setCurrentUserProfile(null);
-        setHasAdminDoc(false);
-        setAuthReady(true);
-        return;
-      }
-
-      try {
-        const isPrimaryOp =
-          user.email === APP_OPERATOR.email && user.emailVerified;
-        const privRef = doc(db, 'users', user.uid);
-        const pubRef = doc(db, 'publicProfiles', user.uid);
-        const adminRef = doc(db, 'admins', user.uid);
-        const [privSnap, pubSnap, adminSnap] = await Promise.all([
-          getDoc(privRef),
-          getDoc(pubRef),
-          getDoc(adminRef),
-        ]);
-
-        setHasAdminDoc(adminSnap.exists());
-
-        if (
-          !privSnap.exists() ||
-          !pubSnap.exists() ||
-          (isPrimaryOp && !adminSnap.exists())
-        ) {
-          const displayName = (
-            isPrimaryOp
-              ? APP_OPERATOR.name
-              : user.displayName || user.email?.split('@')[0] || 'Thành viên mới'
-          ).slice(0, 80);
-          const batch = writeBatch(db);
-
-          if (!privSnap.exists()) {
-            batch.set(privRef, {
-              uid: user.uid,
-              email: (user.email || 'user@socialapp.vn').slice(0, 254),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-
-          if (!pubSnap.exists()) {
-            batch.set(pubRef, {
-              uid: user.uid,
-              displayName,
-              handle: makeSafeHandle(displayName, user.uid),
-              bio: isPrimaryOp
-                ? `${APP_OPERATOR.role} tại SocialApp.`
-                : 'Chào mọi người! Mình vừa tham gia SocialApp.',
-              location: 'Việt Nam',
-              work: isPrimaryOp ? APP_OPERATOR.role : '',
-              avatarUrl: (user.photoURL || '').slice(0, 500),
-              coverUrl: DEFAULT_COVER_IMAGE,
-              followersCount: 0,
-              followingCount: 0,
-              postsCount: 0,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-
-          if (isPrimaryOp && !adminSnap.exists()) {
-            batch.set(adminRef, {
-              uid: user.uid,
-              displayName: APP_OPERATOR.name,
-              role: 'operator',
-              assignedBy: user.uid,
-              createdAt: serverTimestamp(),
-            });
-          }
-
-          await batch.commit();
-          if (isPrimaryOp) setHasAdminDoc(true);
-        }
-      } catch (error) {
-        handleFirestoreError(
-          error,
-          OperationType.WRITE,
-          `publicProfiles/${user.uid}`
-        );
-      } finally {
-        setAuthReady(true);
-      }
-    });
-
-    return unsubscribe;
-  }, []);
+    if (!firebaseUser) {
+      setCurrentUserProfile(null);
+      setBlockedUsers([]);
+    }
+  }, [firebaseUser]);
 
   const uid = firebaseUser?.uid || null;
 
@@ -496,11 +416,7 @@ function SocialAppContent() {
     );
 
     const unsubProfiles = onSnapshot(
-      query(
-        collection(db, 'publicProfiles'),
-        where('followersCount', '>=', 0),
-        limit(40)
-      ),
+      query(collection(db, 'publicProfiles'), limit(100)),
       (snap) => {
         const list: PublicProfile[] = snap.docs.map(
           (d) => d.data() as PublicProfile
@@ -530,7 +446,10 @@ function SocialAppContent() {
           notifInitializedRef.current = true;
         } else {
           const newest = list.find(
-            (n) => !n.read && !seenNotifIdsRef.current.has(n.id)
+            (n) =>
+              !n.read &&
+              !seenNotifIdsRef.current.has(n.id) &&
+              !blockedIdsRef.current.has(n.actorId)
           );
           list.forEach((n) => seenNotifIdsRef.current.add(n.id));
           if (newest) {
@@ -608,12 +527,12 @@ function SocialAppContent() {
             }
 
             if (convInitializedRef.current && updatedMs > prevMs) {
-              playMessageSound();
+              const otherId = isA ? conv.participantBId : conv.participantAId;
               const isViewingThisChat =
                 activeTabRef.current === 'messages' &&
                 activeChatConvIdRef.current === conv.id;
-              if (!isViewingThisChat) {
-                const otherId = isA ? conv.participantBId : conv.participantAId;
+              if (!isViewingThisChat && !blockedIdsRef.current.has(otherId)) {
+                playMessageSound();
                 const otherName = isA
                   ? conv.participantBName
                   : conv.participantAName;
@@ -743,13 +662,30 @@ function SocialAppContent() {
       }
     );
 
-    getDocs(query(collection(db, 'users', uid, 'bookmarks'), limit(100)))
-      .then((snap) => {
+    const unsubBookmarks = onSnapshot(
+      query(collection(db, 'users', uid, 'bookmarks'), limit(100)),
+      (snap) => {
         setBookmarkedIds(new Set(snap.docs.map((d) => d.id)));
-      })
-      .catch((error) => {
+      },
+      (error) => {
         handleFirestoreError(error, OperationType.LIST, `users/${uid}/bookmarks`);
-      });
+      }
+    );
+
+    const unsubBlocked = onSnapshot(
+      query(collection(db, 'users', uid, 'blocked'), limit(100)),
+      (snap) => {
+        setBlockedUsers(
+          snap.docs.map((d) => ({
+            ...(d.data() as BlockedUser),
+            targetId: d.id,
+          }))
+        );
+      },
+      () => {
+        // Ignore transient blocked list failure
+      }
+    );
 
     return () => {
       unsubMyProfile();
@@ -761,6 +697,8 @@ function SocialAppContent() {
       unsubGroupChats();
       unsubFollowing();
       unsubFriendReqs();
+      unsubBookmarks();
+      unsubBlocked();
       convInitializedRef.current = false;
       groupInitializedRef.current = false;
       notifInitializedRef.current = false;
@@ -839,10 +777,11 @@ function SocialAppContent() {
     };
   }, [authReady, uid, focusedPostId, posts]);
 
-  // 2E. Fallback profile lookup if ?profile=<uid> isn't in top 40 profiles
+  // 2E. Fallback profile lookup if ?profile=<uid> isn't in top 100 profiles
   useEffect(() => {
     if (!authReady || !uid || !selectedProfileUid) {
       setExtraViewedProfile(null);
+      setProfileMissing(false);
       return;
     }
     if (
@@ -850,19 +789,27 @@ function SocialAppContent() {
       profiles.some((p) => p.uid === selectedProfileUid)
     ) {
       setExtraViewedProfile(null);
+      setProfileMissing(false);
       return;
     }
 
     let active = true;
+    setProfileMissing(false);
     getDoc(doc(db, 'publicProfiles', selectedProfileUid))
       .then((snap) => {
         if (!active) return;
         if (snap.exists()) {
           setExtraViewedProfile(snap.data() as PublicProfile);
+          setProfileMissing(false);
+        } else {
+          setExtraViewedProfile(null);
+          setProfileMissing(true);
         }
       })
       .catch(() => {
-        // Ignore missing/unreadable profile deep links
+        if (!active) return;
+        setExtraViewedProfile(null);
+        setProfileMissing(true);
       });
     return () => {
       active = false;
@@ -874,6 +821,7 @@ function SocialAppContent() {
     if (!authReady || !uid || !isOperator) {
       setReports([]);
       setAdmins([]);
+      setAuditLogs([]);
       return;
     }
 
@@ -906,9 +854,29 @@ function SocialAppContent() {
       }
     );
 
+    const unsubAuditLogs = onSnapshot(
+      query(collection(db, 'auditLogs'), limit(60)),
+      (snap) => {
+        const list: AuditLogEntry[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AuditLogEntry, 'id'>),
+        }));
+        list.sort((a, b) => {
+          const ta = a.createdAt?.toMillis?.() ?? 0;
+          const tb = b.createdAt?.toMillis?.() ?? 0;
+          return tb - ta;
+        });
+        setAuditLogs(list);
+      },
+      () => {
+        // Ignore transient audit log read errors
+      }
+    );
+
     return () => {
       unsubReports();
       unsubAdmins();
+      unsubAuditLogs();
     };
   }, [authReady, uid, isOperator]);
 
@@ -1019,9 +987,15 @@ function SocialAppContent() {
     return ids;
   }, [friendRequests, uid]);
 
+  const visibleStories = useMemo(
+    () => stories.filter((s) => !blockedIds.has(s.authorId)),
+    [stories, blockedIds]
+  );
+
   const filteredFeedPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return posts.filter((post) => {
+      if (blockedIds.has(post.authorId)) return false;
       if (feedMode === 'following') {
         const isSelfOrConnected =
           post.authorId === uid ||
@@ -1049,6 +1023,7 @@ function SocialAppContent() {
     });
   }, [
     posts,
+    blockedIds,
     feedMode,
     topicFilter,
     searchQuery,
@@ -1180,13 +1155,7 @@ function SocialAppContent() {
   };
 
   if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#f0f2f5] dark:bg-slate-950 flex items-center justify-center">
-        <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
-          Đang tải SocialApp...
-        </div>
-      </div>
-    );
+    return <FeedSkeleton label="Đang tải SocialApp..." />;
   }
 
   if (!firebaseUser) {
@@ -1194,13 +1163,7 @@ function SocialAppContent() {
   }
 
   if (!currentUserProfile) {
-    return (
-      <div className="min-h-screen bg-[#f0f2f5] dark:bg-slate-950 flex items-center justify-center">
-        <div className="text-sm font-medium text-slate-600 dark:text-slate-300">
-          Đang khởi tạo hồ sơ của bạn...
-        </div>
-      </div>
-    );
+    return <FeedSkeleton label="Đang khởi tạo hồ sơ của bạn..." />;
   }
 
   const viewedProfile =
@@ -1426,15 +1389,21 @@ function SocialAppContent() {
                   </button>
                 </div>
 
-                {profiles.filter((p) => p.uid !== currentUserProfile.uid)
-                  .length === 0 ? (
+                {profiles.filter(
+                  (p) =>
+                    p.uid !== currentUserProfile.uid && !blockedIds.has(p.uid)
+                ).length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                     Mời bạn bè đăng nhập bằng Google để kết nối và trò chuyện cùng nhau.
                   </p>
                 ) : (
                   <ul className="space-y-2.5">
                     {profiles
-                      .filter((p) => p.uid !== currentUserProfile.uid)
+                      .filter(
+                        (p) =>
+                          p.uid !== currentUserProfile.uid &&
+                          !blockedIds.has(p.uid)
+                      )
                       .slice(0, 4)
                       .map((person) => {
                         const online = isPresenceOnline(
@@ -1529,7 +1498,7 @@ function SocialAppContent() {
               className="lg:col-span-8 space-y-4 min-w-0"
             >
               <StoriesStrip
-                stories={stories}
+                stories={visibleStories}
                 currentUser={currentUserProfile}
                 isOperator={isOperator}
               />
@@ -1647,10 +1616,15 @@ function SocialAppContent() {
                       post={focusedPost}
                       currentUser={currentUserProfile}
                       profiles={profiles}
+                      blockedIds={blockedIds}
                       isBookmarked={bookmarkedIds.has(focusedPost.id)}
                       isOperator={isOperator}
                       highlighted
                       onSelectAuthor={openProfile}
+                      onSelectHashtag={(tag) => {
+                        setFocusedPostId(null);
+                        setSearchQuery(tag);
+                      }}
                       onBookmarkChanged={handleBookmarkChanged}
                     />
                   ) : focusedPostMissing ? (
@@ -1699,9 +1673,11 @@ function SocialAppContent() {
                           post={post}
                           currentUser={currentUserProfile}
                           profiles={profiles}
+                          blockedIds={blockedIds}
                           isBookmarked={bookmarkedIds.has(post.id)}
                           isOperator={isOperator}
                           onSelectAuthor={openProfile}
+                          onSelectHashtag={(tag) => setSearchQuery(tag)}
                           onBookmarkChanged={handleBookmarkChanged}
                         />
                       ))}
@@ -1731,6 +1707,7 @@ function SocialAppContent() {
             currentUser={currentUserProfile}
             profiles={profiles}
             followingIds={followingIds}
+            blockedIds={blockedIds}
             friendRequests={friendRequests}
             onSelectProfile={openProfile}
             onStartChat={openChatWith}
@@ -1744,6 +1721,7 @@ function SocialAppContent() {
             conversations={conversations}
             groupChats={groupChats}
             presenceMap={presenceMap}
+            blockedIds={blockedIds}
             initialTargetUser={chatTarget}
             initialGroupId={chatGroupId}
             onActiveConvChange={setActiveChatConvId}
@@ -1783,20 +1761,45 @@ function SocialAppContent() {
         )}
 
         {activeTab === 'profile' && (
-          <ProfileView
-            profile={viewedProfile}
-            currentUser={currentUserProfile}
-            profiles={profiles}
-            posts={posts}
-            bookmarkedIds={bookmarkedIds}
-            followingIds={followingIds}
-            friendRequests={friendRequests}
-            isOperator={isOperator}
-            onSelectAuthor={openProfile}
-            onBookmarkChanged={handleBookmarkChanged}
-            onStartChat={openChatWith}
-            onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
-          />
+          profileMissing ? (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center space-y-3">
+              <p className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                Không tìm thấy hồ sơ thành viên
+              </p>
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Liên kết hồ sơ không hợp lệ hoặc tài khoản này hiện không còn tồn tại.
+              </p>
+              <button
+                type="button"
+                onClick={() => switchTab('feed')}
+                className="min-h-[42px] px-5 rounded-xl bg-[#0066D6] hover:bg-[#0055B8] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                <span>Quay lại bảng tin</span>
+              </button>
+            </div>
+          ) : (
+            <ProfileView
+              profile={viewedProfile}
+              currentUser={currentUserProfile}
+              profiles={profiles}
+              posts={posts}
+              bookmarkedIds={bookmarkedIds}
+              followingIds={followingIds}
+              blockedIds={blockedIds}
+              blockedUsers={blockedUsers}
+              friendRequests={friendRequests}
+              isOperator={isOperator}
+              onSelectAuthor={openProfile}
+              onSelectHashtag={(tag) => {
+                setSearchQuery(tag);
+                switchTab('feed');
+              }}
+              onBookmarkChanged={handleBookmarkChanged}
+              onStartChat={openChatWith}
+              onStartCall={(target, mode) => setOutgoingCall({ target, mode })}
+            />
+          )
         )}
 
         {activeTab === 'operator' && isOperator && (
@@ -1807,12 +1810,38 @@ function SocialAppContent() {
             stories={stories}
             reports={reports}
             admins={admins}
+            auditLogs={auditLogs}
             onSelectProfile={openProfile}
           />
         )}
 
-        <footer className="mt-8 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <span>SocialApp</span>
+        <footer className="mt-8 pt-4 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium text-slate-600 dark:text-slate-300">
+              SocialApp
+            </span>
+            <button
+              type="button"
+              onClick={() => setLegalTab('terms')}
+              className="hover:text-[#0066D6] dark:hover:text-sky-400 underline underline-offset-2 cursor-pointer"
+            >
+              Điều khoản
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalTab('privacy')}
+              className="hover:text-[#0066D6] dark:hover:text-sky-400 underline underline-offset-2 cursor-pointer"
+            >
+              Bảo mật
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalTab('cookies')}
+              className="hover:text-[#0066D6] dark:hover:text-sky-400 underline underline-offset-2 cursor-pointer"
+            >
+              Cookie
+            </button>
+          </div>
           <span>
             {APP_OPERATOR.role}:{' '}
             <strong className="font-semibold text-slate-700 dark:text-slate-200">
@@ -1821,6 +1850,12 @@ function SocialAppContent() {
           </span>
         </footer>
       </main>
+
+      <LegalModal
+        openTab={legalTab}
+        onChangeTab={setLegalTab}
+        onClose={() => setLegalTab(null)}
+      />
 
       <OfflineIndicator />
 

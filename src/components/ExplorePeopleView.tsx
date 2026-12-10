@@ -1,5 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { doc, increment, serverTimestamp, writeBatch } from 'firebase/firestore';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  collection,
+  getDocs,
+  limit,
+  query,
+  where,
+} from 'firebase/firestore';
 import {
   Check,
   Clock,
@@ -20,12 +26,14 @@ import {
   getFriendRelation,
   sendFriendRequest,
 } from '../utils/friends';
+import { toggleFollowTransaction } from '../utils/transactions';
 import { Avatar } from './Avatar';
 
 interface ExplorePeopleViewProps {
   currentUser: PublicProfile;
   profiles: PublicProfile[];
   followingIds: Set<string>;
+  blockedIds?: Set<string>;
   friendRequests: FriendRequest[];
   onSelectProfile: (uid: string) => void;
   onStartChat: (target: PublicProfile) => void;
@@ -35,14 +43,59 @@ export function ExplorePeopleView({
   currentUser,
   profiles,
   followingIds,
+  blockedIds,
   friendRequests,
   onSelectProfile,
   onStartChat,
 }: ExplorePeopleViewProps) {
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'all' | 'friends' | 'sent'>('all');
+  const [remoteProfiles, setRemoteProfiles] = useState<PublicProfile[]>([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [friendBusyId, setFriendBusyId] = useState<string | null>(null);
+
+  // Server-side @handle prefix lookup when user types >= 2 chars so members beyond top-100 can still be found
+  useEffect(() => {
+    const cleanQ = search
+      .trim()
+      .toLowerCase()
+      .replace(/^@/, '')
+      .replace(/[^a-z0-9_.\-]/g, '');
+    if (cleanQ.length < 2) {
+      setRemoteProfiles([]);
+      setSearchingRemote(false);
+      return;
+    }
+
+    let active = true;
+    setSearchingRemote(true);
+    const timer = window.setTimeout(() => {
+      getDocs(
+        query(
+          collection(db, 'publicProfiles'),
+          where('handle', '>=', cleanQ),
+          where('handle', '<=', `${cleanQ}\uf8ff`),
+          limit(15)
+        )
+      )
+        .then((snap) => {
+          if (!active) return;
+          setRemoteProfiles(snap.docs.map((d) => d.data() as PublicProfile));
+        })
+        .catch(() => {
+          if (active) setRemoteProfiles([]);
+        })
+        .finally(() => {
+          if (active) setSearchingRemote(false);
+        });
+    }, 280);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [search]);
 
   const incomingRequests = useMemo(
     () =>
@@ -73,92 +126,37 @@ export function ExplorePeopleView({
     return ids;
   }, [friendRequests, currentUser.uid]);
 
+  const mergedProfiles = useMemo(() => {
+    if (remoteProfiles.length === 0) return profiles;
+    const map = new Map<string, PublicProfile>();
+    profiles.forEach((p) => map.set(p.uid, p));
+    remoteProfiles.forEach((p) => map.set(p.uid, p));
+    return Array.from(map.values());
+  }, [profiles, remoteProfiles]);
+
   const filteredProfiles = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return profiles
-      .filter((p) => p.uid !== currentUser.uid)
+    const qHandle = q.replace(/^@/, '');
+    return mergedProfiles
+      .filter((p) => p.uid !== currentUser.uid && !blockedIds?.has(p.uid))
       .filter((p) => {
         if (tab === 'friends' && !friendIds.has(p.uid)) return false;
         if (tab === 'sent' && !outgoingIds.has(p.uid)) return false;
         if (!q) return true;
         return (
           p.displayName.toLowerCase().includes(q) ||
-          p.handle.toLowerCase().includes(q) ||
+          p.handle.toLowerCase().includes(qHandle) ||
           p.bio.toLowerCase().includes(q) ||
           p.location.toLowerCase().includes(q)
         );
       });
-  }, [profiles, currentUser.uid, search, tab, friendIds, outgoingIds]);
+  }, [mergedProfiles, currentUser.uid, blockedIds, search, tab, friendIds, outgoingIds]);
 
   const handleToggleFollow = async (target: PublicProfile) => {
     if (busyUid) return;
     setBusyUid(target.uid);
-    const isFollowing = followingIds.has(target.uid);
-
-    const followerDocRef = doc(
-      db,
-      'publicProfiles',
-      target.uid,
-      'followers',
-      currentUser.uid
-    );
-    const followingDocRef = doc(
-      db,
-      'users',
-      currentUser.uid,
-      'following',
-      target.uid
-    );
-    const targetProfileRef = doc(db, 'publicProfiles', target.uid);
-    const myProfileRef = doc(db, 'publicProfiles', currentUser.uid);
-
     try {
-      const batch = writeBatch(db);
-      if (isFollowing) {
-        batch.delete(followerDocRef);
-        batch.delete(followingDocRef);
-        batch.update(targetProfileRef, {
-          followersCount: increment(-1),
-          updatedAt: serverTimestamp(),
-        });
-        batch.update(myProfileRef, {
-          followingCount: increment(-1),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.set(followerDocRef, {
-          followerId: currentUser.uid,
-          followerName: currentUser.displayName.slice(0, 80),
-          followerAvatar: currentUser.avatarUrl.slice(0, 500),
-          createdAt: serverTimestamp(),
-        });
-        batch.set(followingDocRef, {
-          targetId: target.uid,
-          targetName: target.displayName.slice(0, 80),
-          targetAvatar: target.avatarUrl.slice(0, 500),
-          createdAt: serverTimestamp(),
-        });
-        batch.update(targetProfileRef, {
-          followersCount: increment(1),
-          updatedAt: serverTimestamp(),
-        });
-        batch.update(myProfileRef, {
-          followingCount: increment(1),
-          updatedAt: serverTimestamp(),
-        });
-        const notifId = `n_${Date.now()}_${currentUser.uid.slice(0, 5)}`;
-        batch.set(doc(db, 'users', target.uid, 'notifications', notifId), {
-          actorId: currentUser.uid,
-          actorName: currentUser.displayName.slice(0, 80),
-          actorAvatar: currentUser.avatarUrl.slice(0, 500),
-          type: 'follow',
-          postId: '',
-          preview: 'đã bắt đầu theo dõi bạn',
-          read: false,
-          createdAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
+      await toggleFollowTransaction(target, currentUser);
     } catch (error) {
       handleFirestoreError(
         error,
@@ -336,11 +334,13 @@ export function ExplorePeopleView({
 
       {filteredProfiles.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-10 text-center text-sm text-slate-600 dark:text-slate-400">
-          {tab === 'friends'
-            ? 'Bạn chưa kết bạn với ai. Hãy gửi lời mời kết bạn cho thành viên bạn quen!'
-            : tab === 'sent'
-              ? 'Không có lời mời kết bạn nào đang chờ phản hồi.'
-              : 'Chưa có thành viên nào khác phù hợp với tìm kiếm của bạn.'}
+          {searchingRemote
+            ? 'Đang tìm kiếm thành viên...'
+            : tab === 'friends'
+              ? 'Bạn chưa kết bạn với ai. Hãy gửi lời mời kết bạn cho thành viên bạn quen!'
+              : tab === 'sent'
+                ? 'Không có lời mời kết bạn nào đang chờ phản hồi.'
+                : 'Chưa có thành viên nào khác phù hợp với tìm kiếm của bạn.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

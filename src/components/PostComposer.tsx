@@ -1,14 +1,25 @@
 import React, { useRef, useState } from 'react';
 import { doc, increment, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { AtSign, Film, Image as ImageIcon, Smile, Upload, X } from 'lucide-react';
+import {
+  AtSign,
+  BarChart3,
+  Film,
+  Image as ImageIcon,
+  Plus,
+  Smile,
+  Upload,
+  X,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   CURATED_GALLERY,
   POST_TOPICS,
   PostTopic,
+  PostVisibility,
   PublicProfile,
 } from '../types/social';
 import { uploadImageToMedia } from '../utils/mediaUpload';
+import { containsBlockedKeywords } from '../utils/moderation';
 import { Avatar } from './Avatar';
 import { MentionAutocomplete } from './MentionAutocomplete';
 import { extractMentionedUids, getActiveMentionQuery } from './MentionText';
@@ -34,10 +45,13 @@ export function PostComposer({
   const [mood, setMood] = useState('');
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [videoUrl, setVideoUrl] = useState('');
-  const [visibility, setVisibility] = useState<'public' | 'followers'>('public');
+  const [visibility, setVisibility] = useState<PostVisibility>('public');
   const [showMediaPanel, setShowMediaPanel] = useState(false);
   const [showVideoPanel, setShowVideoPanel] = useState(false);
   const [showMoodPanel, setShowMoodPanel] = useState(false);
+  const [showPollPanel, setShowPollPanel] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -144,6 +158,17 @@ export function PostComposer({
     setUploadError('');
   };
 
+  const trimmedPollQuestion = pollQuestion.trim().slice(0, 160);
+  const cleanPollOptions = pollOptions
+    .map((o) => o.trim().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 4);
+  const hasValidPoll =
+    showPollPanel &&
+    trimmedPollQuestion.length > 0 &&
+    cleanPollOptions.length >= 2;
+  const pollIncomplete = showPollPanel && !hasValidPoll;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedText = text.trim().slice(0, 2000);
@@ -153,13 +178,25 @@ export function PostComposer({
       .slice(0, MAX_IMAGES);
     const cleanVideo = videoUrl.trim().slice(0, 500);
     if (
-      (!trimmedText && cleanImages.length === 0 && !cleanVideo) ||
+      pollIncomplete ||
+      (!trimmedText && cleanImages.length === 0 && !cleanVideo && !hasValidPoll) ||
       submitting ||
       uploadingImage
     ) {
       return;
     }
 
+    if (
+      containsBlockedKeywords(trimmedText) ||
+      containsBlockedKeywords(trimmedPollQuestion)
+    ) {
+      setUploadError(
+        'Nội dung có chứa từ ngữ không phù hợp tiêu chuẩn cộng đồng. Vui lòng chỉnh sửa trước khi đăng.'
+      );
+      return;
+    }
+
+    setUploadError('');
     setSubmitting(true);
     const postId = `p_${Date.now()}_${currentUser.uid.slice(0, 6)}`;
     const mentionedUids = extractMentionedUids(trimmedText, profiles).filter(
@@ -179,6 +216,12 @@ export function PostComposer({
         imageUrl: cleanImages[0] || '',
         imageUrls: cleanImages,
         videoUrl: cleanVideo,
+        ...(hasValidPoll
+          ? {
+              pollQuestion: trimmedPollQuestion,
+              pollOptions: cleanPollOptions,
+            }
+          : {}),
         visibility,
         likesCount: 0,
         commentsCount: 0,
@@ -198,7 +241,11 @@ export function PostComposer({
             actorAvatar: currentUser.avatarUrl.slice(0, 500),
             type: 'mention',
             postId,
-            preview: (trimmedText || 'Đã gắn thẻ bạn trong một bài viết').slice(0, 120),
+            preview: (
+              trimmedText ||
+              trimmedPollQuestion ||
+              'Đã gắn thẻ bạn trong một bài viết'
+            ).slice(0, 120),
             read: false,
             createdAt: serverTimestamp(),
           });
@@ -210,11 +257,14 @@ export function PostComposer({
       setMood('');
       setImageUrls([]);
       setVideoUrl('');
+      setPollQuestion('');
+      setPollOptions(['', '']);
       setUploadError('');
       setMentionState(null);
       setShowMediaPanel(false);
       setShowVideoPanel(false);
       setShowMoodPanel(false);
+      setShowPollPanel(false);
       onPostCreated?.();
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `posts/${postId}`);
@@ -259,6 +309,12 @@ export function PostComposer({
               />
             )}
           </div>
+
+          {uploadError && !showMediaPanel && (
+            <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+              {uploadError}
+            </p>
+          )}
 
           {/* Selected Mood, Multi-Image, or Video Preview */}
           {(mood || imageUrls.length > 0 || videoUrl.trim()) && (
@@ -434,6 +490,92 @@ export function PostComposer({
             </div>
           )}
 
+          {/* Poll Builder Panel */}
+          {showPollPanel && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <BarChart3 className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
+                  <span>Cuộc bình chọn</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPollPanel(false);
+                    setPollQuestion('');
+                    setPollOptions(['', '']);
+                  }}
+                  className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                >
+                  Gỡ bình chọn
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={pollQuestion}
+                onChange={(e) => setPollQuestion(e.target.value.slice(0, 160))}
+                placeholder="Đặt câu hỏi bình chọn..."
+                maxLength={160}
+                className="w-full min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-[#0066D6] focus:outline-none"
+              />
+
+              <div className="space-y-2">
+                {pollOptions.map((opt, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={opt}
+                      onChange={(e) => {
+                        const val = e.target.value.slice(0, 60);
+                        setPollOptions((prev) =>
+                          prev.map((item, i) => (i === idx ? val : item))
+                        );
+                      }}
+                      placeholder={`Lựa chọn ${idx + 1}`}
+                      maxLength={60}
+                      className="flex-1 min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-[#0066D6] focus:outline-none"
+                    />
+                    {pollOptions.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPollOptions((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label={`Xóa lựa chọn ${idx + 1}`}
+                        className="min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                {pollOptions.length < 4 ? (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((prev) => [...prev, ''])}
+                    className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Thêm lựa chọn (tối đa 4)</span>
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Đã đạt tối đa 4 lựa chọn
+                  </span>
+                )}
+                {pollIncomplete && (
+                  <span className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                    Nhập câu hỏi và ít nhất 2 lựa chọn
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -461,6 +603,24 @@ export function PostComposer({
               >
                 <Film className="w-4 h-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
                 <span>Video</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPollPanel((v) => !v);
+                  setShowMediaPanel(false);
+                  setShowVideoPanel(false);
+                  setShowMoodPanel(false);
+                }}
+                className={`min-h-[40px] px-3 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                  showPollPanel
+                    ? 'bg-[#0066D6]/10 dark:bg-sky-500/15 text-[#0066D6] dark:text-sky-400'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4 text-[#0066D6] dark:text-sky-400" aria-hidden="true" />
+                <span>Bình chọn</span>
               </button>
 
               <button
@@ -502,19 +662,23 @@ export function PostComposer({
                 aria-label="Quyền riêng tư"
                 value={visibility}
                 onChange={(e) =>
-                  setVisibility(e.target.value as 'public' | 'followers')
+                  setVisibility(e.target.value as PostVisibility)
                 }
                 className="min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 focus:border-[#0066D6] focus:outline-none cursor-pointer"
               >
                 <option value="public">Công khai</option>
-                <option value="followers">Chỉ mình tôi</option>
+                <option value="private">Chỉ mình tôi</option>
               </select>
             </div>
 
             <button
               type="submit"
               disabled={
-                (!text.trim() && imageUrls.length === 0 && !videoUrl.trim()) ||
+                pollIncomplete ||
+                (!text.trim() &&
+                  imageUrls.length === 0 &&
+                  !videoUrl.trim() &&
+                  !hasValidPoll) ||
                 submitting ||
                 uploadingImage
               }
